@@ -10,6 +10,5 @@ import (
 func Register(r *gin.Engine) {
 	r.GET("/health", api.HandleNoReq(api.Health))
 
-	v1 := r.Group("/api/v1")
-	api.NewSystemApi(v1)
+	_ = r.Group("/api/v1")
 }
