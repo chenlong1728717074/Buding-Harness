@@ -24,7 +24,7 @@ func main() {
 	log, _ := logger.Init(cfg.Log.ToLoggerConfig())
 
 	srv := web.NewServer(cfg.Server, log).
-		RegisterRoutes(router.Register(cfg.Server)).
+		RegisterRoutes(router.Register).
 		OnShutdown(func(_ context.Context) error {
 			// 在这里释放其他资源，例如关闭 MCP Manager、数据库连接等
 			slog.Info("cleanup resources done")

@@ -18,7 +18,7 @@ func TestHandleMultiSourceBindAndResponse(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	r.Use(middleware.RequestID())
-	api.NewSystemApi(r.Group("/api/v1"), false)
+	api.NewSystemApi(r.Group("/api/v1"))
 
 	body := bytes.NewBufferString(`{"message":"hello slog"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/echo/42?verbose=true", body)
@@ -47,7 +47,7 @@ func TestHandleMultiSourceBindAndResponse(t *testing.T) {
 func TestHandleMsgValidationAndAPIError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	api.NewSystemApi(r.Group("/api/v1"), false)
+	api.NewSystemApi(r.Group("/api/v1"))
 
 	type deleteReq struct {
 		ID string `uri:"id" binding:"required"`

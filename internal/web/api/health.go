@@ -1,7 +1,6 @@
 package api
 
 import (
-	"Buding-Harness/internal/web/middleware"
 	"context"
 	"time"
 
@@ -10,13 +9,11 @@ import (
 
 // SystemApi 演示“模块自注册 + 泛型自动解析”的标准写法，
 // 后续新增 McpApi / SkillsApi 等模块可完全复用此模式。
-type SystemApi struct {
-	demoMode bool
-}
+type SystemApi struct{}
 
 // NewSystemApi 创建系统基础接口模块并向路由组注册。
-func NewSystemApi(group *gin.RouterGroup, demoMode bool) *SystemApi {
-	a := &SystemApi{demoMode: demoMode}
+func NewSystemApi(group *gin.RouterGroup) *SystemApi {
+	a := &SystemApi{}
 	a.Register(group)
 	return a
 }
@@ -24,7 +21,7 @@ func NewSystemApi(group *gin.RouterGroup, demoMode bool) *SystemApi {
 // Register 注册本模块路由。
 func (a *SystemApi) Register(g *gin.RouterGroup) {
 	// 示例：POST /api/v1/echo/123?verbose=true  Header: X-Client-Token  Body: {"message":"hello"}
-	g.POST("/echo/:id", middleware.DemoBlocker(a.demoMode), Handle(a.Echo))
+	g.POST("/echo/:id", Handle(a.Echo))
 }
 
 // HealthResp 健康检查响应。

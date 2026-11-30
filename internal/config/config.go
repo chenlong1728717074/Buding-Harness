@@ -11,7 +11,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Duration 封装 time.Duration，支持在 TOML 中直接写 "10s" / "500ms" / "2m" 等人类可读时长。
+// Duration 封装 time.Duration，支持在 TOML 中直接写 "10s" / "30s" 等时长。
 type Duration struct {
 	time.Duration
 }
@@ -34,71 +34,51 @@ func (d Duration) MarshalText() ([]byte, error) {
 	return []byte(d.Duration.String()), nil
 }
 
-// Config 为应用根配置结构。
+// Config 为应用根配置。
 type Config struct {
 	Server ServerConfig `toml:"server"`
 	Log    LogConfig    `toml:"log"`
 }
 
-// ServerConfig 定义 HTTP Server、中间件与优雅退出配置。
+// ServerConfig 仅保留核心生产级 HTTP 服务配置。
 type ServerConfig struct {
-	Addr                string   `toml:"addr"`
-	Mode                string   `toml:"mode"`
-	ReadHeaderTimeout   Duration `toml:"read_header_timeout"`
-	ReadTimeout         Duration `toml:"read_timeout"`
-	WriteTimeout        Duration `toml:"write_timeout"`
-	IdleTimeout         Duration `toml:"idle_timeout"`
-	ShutdownTimeout     Duration `toml:"shutdown_timeout"`
-	RequestTimeout      Duration `toml:"request_timeout"`
-	TimeoutSkipPrefixes []string `toml:"timeout_skip_prefixes"`
-	SkipLogPaths        []string `toml:"skip_log_paths"`
-	CORSAllowOrigin     string   `toml:"cors_allow_origin"`
-	DemoMode            bool     `toml:"demo_mode"`
+	Addr            string   `toml:"addr"`
+	Mode            string   `toml:"mode"`
+	ShutdownTimeout Duration `toml:"shutdown_timeout"`
+	RequestTimeout  Duration `toml:"request_timeout"`
 }
 
-// LogConfig 定义全局 slog 日志配置。
+// LogConfig 仅保留核心生产级日志配置。
 type LogConfig struct {
-	Level     string `toml:"level"`
-	Format    string `toml:"format"`
-	AddSource bool   `toml:"add_source"`
+	Level  string `toml:"level"`
+	Format string `toml:"format"`
 }
 
 // ToLoggerConfig 转换为 pkg/logger.Config。
 func (c LogConfig) ToLoggerConfig() logger.Config {
 	return logger.Config{
-		Level:     c.Level,
-		Format:    c.Format,
-		AddSource: c.AddSource,
+		Level:  c.Level,
+		Format: c.Format,
 	}
 }
 
-// Default 返回开箱即用的默认配置，即使未提供配置文件也可直接启动。
+// Default 返回生产级默认配置，即使未提供配置文件也可直接启动。
 func Default() Config {
 	return Config{
 		Server: ServerConfig{
-			Addr:                ":8080",
-			Mode:                "release",
-			ReadHeaderTimeout:   Duration{5 * time.Second},
-			ReadTimeout:         Duration{15 * time.Second},
-			WriteTimeout:        Duration{30 * time.Second},
-			IdleTimeout:         Duration{60 * time.Second},
-			ShutdownTimeout:     Duration{10 * time.Second},
-			RequestTimeout:      Duration{30 * time.Second},
-			TimeoutSkipPrefixes: []string{"/api/v1/stream", "/api/v1/ws"},
-			SkipLogPaths:        []string{"/healthz"},
-			CORSAllowOrigin:     "*",
-			DemoMode:            false,
+			Addr:            ":8080",
+			Mode:            "release",
+			ShutdownTimeout: Duration{10 * time.Second},
+			RequestTimeout:  Duration{30 * time.Second},
 		},
 		Log: LogConfig{
-			Level:     "info",
-			Format:    "text",
-			AddSource: false,
+			Level:  "info",
+			Format: "json",
 		},
 	}
 }
 
-// Load 从 TOML 文件加载配置（先填充默认值，再覆盖文件配置，最后应用常用环境变量覆盖）。
-// 当 path 为空或文件不存在且 allowMissing 为 true 时，直接使用默认配置。
+// Load 从 TOML 文件加载配置（先填充默认值，再覆盖文件配置，最后应用环境变量覆盖）。
 func Load(path string) (Config, error) {
 	cfg := Default()
 
@@ -140,8 +120,5 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := strings.TrimSpace(os.Getenv("LOG_FORMAT")); v != "" {
 		cfg.Log.Format = v
-	}
-	if strings.EqualFold(strings.TrimSpace(os.Getenv("APP_ENV")), "demo") {
-		cfg.Server.DemoMode = true
 	}
 }

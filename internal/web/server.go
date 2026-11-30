@@ -12,12 +12,25 @@ import (
 	"net/http"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	defaultReadHeaderTimeout = 5 * time.Second
+	defaultReadTimeout       = 15 * time.Second
+	defaultWriteTimeout      = 30 * time.Second
+	defaultIdleTimeout       = 60 * time.Second
+)
+
+var (
+	defaultSkipLogPaths        = []string{"/healthz"}
+	defaultTimeoutSkipPrefixes = []string{"/api/v1/stream", "/api/v1/ws"}
+)
+
 // Server 对 Gin Engine 和 http.Server 做薄封装，
-// 统一管理 slog 日志、公共中间件、超时豁免与优雅退出。
+// 统一管理 slog 日志、公共中间件、超时控制与优雅退出。
 type Server struct {
 	cfg        config.ServerConfig
 	logger     *slog.Logger
@@ -40,21 +53,21 @@ func NewServer(cfg config.ServerConfig, log *slog.Logger) *Server {
 	engine := gin.New()
 	engine.Use(
 		middleware.RequestID(),
-		middleware.SlogLogger(log, middleware.LoggerConfig{SkipPaths: cfg.SkipLogPaths}),
+		middleware.SlogLogger(log, middleware.LoggerConfig{SkipPaths: defaultSkipLogPaths}),
 		middleware.SlogRecovery(log),
-		middleware.CORS(cfg.CORSAllowOrigin),
+		middleware.CORS(),
 	)
 	if cfg.RequestTimeout.Duration > 0 {
-		engine.Use(middleware.RequestTimeout(cfg.RequestTimeout.Duration, cfg.TimeoutSkipPrefixes...))
+		engine.Use(middleware.RequestTimeout(cfg.RequestTimeout.Duration, defaultTimeoutSkipPrefixes...))
 	}
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           engine,
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Duration,
-		ReadTimeout:       cfg.ReadTimeout.Duration,
-		WriteTimeout:      cfg.WriteTimeout.Duration,
-		IdleTimeout:       cfg.IdleTimeout.Duration,
+		ReadHeaderTimeout: defaultReadHeaderTimeout,
+		ReadTimeout:       defaultReadTimeout,
+		WriteTimeout:      defaultWriteTimeout,
+		IdleTimeout:       defaultIdleTimeout,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
 	}
 
@@ -73,18 +86,6 @@ func fillDefaults(cfg config.ServerConfig) config.ServerConfig {
 	}
 	if cfg.Mode == "" {
 		cfg.Mode = def.Mode
-	}
-	if cfg.ReadHeaderTimeout.Duration <= 0 {
-		cfg.ReadHeaderTimeout = def.ReadHeaderTimeout
-	}
-	if cfg.ReadTimeout.Duration <= 0 {
-		cfg.ReadTimeout = def.ReadTimeout
-	}
-	if cfg.WriteTimeout.Duration <= 0 {
-		cfg.WriteTimeout = def.WriteTimeout
-	}
-	if cfg.IdleTimeout.Duration <= 0 {
-		cfg.IdleTimeout = def.IdleTimeout
 	}
 	if cfg.ShutdownTimeout.Duration <= 0 {
 		cfg.ShutdownTimeout = def.ShutdownTimeout

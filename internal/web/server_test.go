@@ -32,7 +32,7 @@ func TestServerGracefulShutdownAndSlogOutput(t *testing.T) {
 
 	var hookOrder []string
 	srv := web.NewServer(cfg, log).
-		RegisterRoutes(router.Register(cfg)).
+		RegisterRoutes(router.Register).
 		OnShutdown(func(_ context.Context) error {
 			hookOrder = append(hookOrder, "first")
 			return nil
