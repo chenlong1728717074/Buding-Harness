@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"reflect"
 	"strings"
@@ -120,7 +121,7 @@ func Bind[Req any](c *gin.Context) (*Req, error) {
 		}
 	}
 
-	// 2. HTTP Header 参数（tag: header，按大小写不敏感方式提取）
+	// 2. HTTP Header 参数（tag: header，大小写不敏感）
 	if meta.hasHeader {
 		headerMap := make(map[string][]string, len(meta.headerTags))
 		for _, h := range meta.headerTags {
@@ -184,8 +185,7 @@ func Bind[Req any](c *gin.Context) (*Req, error) {
 	return &req, nil
 }
 
-// Handle 将带强类型请求和响应的纯业务函数包装为 gin.HandlerFunc，
-// 自动完成多源参数解析、校验以及统一 JSON 响应/错误输出。
+// Handle 包装带强类型请求和响应的纯业务函数（不耦合 gin.Context）。
 func Handle[Req any, Resp any](fn func(ctx context.Context, req *Req) (Resp, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		req, err := Bind[Req](c)
@@ -204,8 +204,26 @@ func Handle[Req any, Resp any](fn func(ctx context.Context, req *Req) (Resp, err
 	}
 }
 
-// HandleWithContext 与 Handle 类似，但透出原生 *gin.Context，
-// 适合需要读写 Cookie、ClientIP 或自定义响应头的接口。
+// HandleMsg 包装只需返回成功文案的操作型接口（如创建、更新、删除）。
+func HandleMsg[Req any](fn func(ctx context.Context, req *Req) (string, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		req, err := Bind[Req](c)
+		if err != nil {
+			model.WriteError(c, model.BadRequest(err.Error()))
+			return
+		}
+
+		msg, err := fn(c.Request.Context(), req)
+		if err != nil {
+			model.WriteError(c, err)
+			return
+		}
+
+		model.WriteOKMsg(c, msg)
+	}
+}
+
+// HandleWithContext 与 Handle 类似，但透出原生 *gin.Context（适合需访问 Cookie、ClientIP 或认证上下文的接口）。
 func HandleWithContext[Req any, Resp any](fn func(c *gin.Context, req *Req) (Resp, error)) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		req, err := Bind[Req](c)
@@ -235,4 +253,33 @@ func HandleNoReq[Resp any](fn func(ctx context.Context) (Resp, error)) gin.Handl
 
 		model.WriteOK(c, resp)
 	}
+}
+
+// StreamWriter 封装纯文本流式输出（适用于日志流、SSE 或分块文本推送）。
+type StreamWriter struct {
+	ctx    context.Context
+	writer gin.ResponseWriter
+}
+
+// StartTextStream 设置流式响应头并返回 StreamWriter。
+func StartTextStream(c *gin.Context) *StreamWriter {
+	c.Header("Content-Type", "text/plain; charset=utf-8")
+	c.Header("Cache-Control", "no-cache, private")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	c.Writer.WriteHeader(http.StatusOK)
+	return &StreamWriter{
+		ctx:    c.Request.Context(),
+		writer: c.Writer,
+	}
+}
+
+// WriteLine 写入一段文本并立即 Flush；客户端断开时返回错误并记录 slog 调试日志。
+func (s *StreamWriter) WriteLine(msg string) error {
+	if _, err := s.writer.Write([]byte(msg)); err != nil {
+		slog.DebugContext(s.ctx, "stream client disconnected", slog.String("error", err.Error()))
+		return err
+	}
+	s.writer.Flush()
+	return nil
 }

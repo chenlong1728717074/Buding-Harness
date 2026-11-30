@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"Buding-Harness/internal/web/model"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -79,6 +80,9 @@ func SlogLogger(logger *slog.Logger, cfgs ...LoggerConfig) gin.HandlerFunc {
 }
 
 // SlogRecovery 捕获处理链路中的 panic，使用 log/slog 输出堆栈并返回统一 500 JSON。
+// 保留对流式响应的保护：
+//  1. http.ErrAbortHandler 交还给 net/http 静默中断连接（例如文件流传输到一半失败）；
+//  2. 若响应已经开始写出（c.Writer.Written()），不再追加 JSON 污染流内容。
 func SlogRecovery(logger *slog.Logger) gin.HandlerFunc {
 	if logger == nil {
 		logger = slog.Default()
@@ -86,19 +90,33 @@ func SlogRecovery(logger *slog.Logger) gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		defer func() {
-			if r := recover(); r != nil {
-				logger.ErrorContext(c.Request.Context(), "http panic recovered",
-					slog.String("component", "gin"),
-					slog.String("request_id", c.GetString(model.RequestIDKey)),
-					slog.String("method", c.Request.Method),
-					slog.String("path", c.Request.URL.Path),
-					slog.Any("panic", r),
-					slog.String("stack", string(debug.Stack())),
-				)
-				model.WriteError(c, model.Internal("internal server error", fmt.Errorf("panic: %v", r)))
-				c.Abort()
+			rec := recover()
+			if rec == nil {
+				return
 			}
+
+			if err, ok := rec.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+				panic(rec)
+			}
+
+			logger.ErrorContext(c.Request.Context(), "http panic recovered",
+				slog.String("component", "gin"),
+				slog.String("request_id", c.GetString(model.RequestIDKey)),
+				slog.String("method", c.Request.Method),
+				slog.String("path", c.Request.URL.Path),
+				slog.Any("panic", rec),
+				slog.String("stack", string(debug.Stack())),
+			)
+
+			if c.Writer.Written() {
+				c.Abort()
+				return
+			}
+
+			model.WriteError(c, model.Internal("internal server error", fmt.Errorf("panic: %v", rec)))
+			c.Abort()
 		}()
+
 		c.Next()
 	}
 }

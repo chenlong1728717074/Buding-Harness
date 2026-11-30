@@ -1,9 +1,31 @@
 package api
 
 import (
+	"Buding-Harness/internal/web/middleware"
 	"context"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
+
+// SystemApi 演示“模块自注册 + 泛型自动解析”的标准写法，
+// 后续新增 McpApi / SkillsApi 等模块可完全复用此模式。
+type SystemApi struct {
+	demoMode bool
+}
+
+// NewSystemApi 创建系统基础接口模块并向路由组注册。
+func NewSystemApi(group *gin.RouterGroup, demoMode bool) *SystemApi {
+	a := &SystemApi{demoMode: demoMode}
+	a.Register(group)
+	return a
+}
+
+// Register 注册本模块路由。
+func (a *SystemApi) Register(g *gin.RouterGroup) {
+	// 示例：POST /api/v1/echo/123?verbose=true  Header: X-Client-Token  Body: {"message":"hello"}
+	g.POST("/echo/:id", middleware.DemoBlocker(a.demoMode), Handle(a.Echo))
+}
 
 // HealthResp 健康检查响应。
 type HealthResp struct {
@@ -35,8 +57,8 @@ type EchoResp struct {
 	Message string `json:"message"`
 }
 
-// Echo 演示泛型自动解析接口写法（业务函数完全不耦合 gin.Context）。
-func Echo(_ context.Context, req *EchoReq) (EchoResp, error) {
+// Echo 演示泛型自动解析接口写法（业务方法完全不耦合 gin.Context）。
+func (a *SystemApi) Echo(_ context.Context, req *EchoReq) (EchoResp, error) {
 	return EchoResp{
 		ID:      req.ID,
 		Verbose: req.Verbose,

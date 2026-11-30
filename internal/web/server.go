@@ -1,6 +1,7 @@
 package web
 
 import (
+	"Buding-Harness/internal/config"
 	"Buding-Harness/internal/web/middleware"
 	"Buding-Harness/pkg/logger"
 	"context"
@@ -11,66 +12,14 @@ import (
 	"net/http"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
-// Config 定义 HTTP Server 启动与优雅退出相关配置。
-type Config struct {
-	Addr              string        // 监听地址，默认 ":8080"
-	Mode              string        // gin 运行模式：debug | release | test，默认 release
-	ReadHeaderTimeout time.Duration // 读取请求头超时，防止慢连接攻击
-	ReadTimeout       time.Duration // 完整请求读取超时
-	WriteTimeout      time.Duration // 响应写入超时
-	IdleTimeout       time.Duration // Keep-Alive 空闲连接超时
-	ShutdownTimeout   time.Duration // 优雅退出等待在途请求完成的最长时间
-	SkipLogPaths      []string      // 不输出访问日志的路径
-}
-
-// DefaultConfig 返回生产安全的默认 Server 配置。
-func DefaultConfig() Config {
-	return Config{
-		Addr:              ":8080",
-		Mode:              gin.ReleaseMode,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		ShutdownTimeout:   10 * time.Second,
-		SkipLogPaths:      []string{"/healthz"},
-	}
-}
-
-func (c Config) withDefaults() Config {
-	def := DefaultConfig()
-	if c.Addr == "" {
-		c.Addr = def.Addr
-	}
-	if c.Mode == "" {
-		c.Mode = def.Mode
-	}
-	if c.ReadHeaderTimeout <= 0 {
-		c.ReadHeaderTimeout = def.ReadHeaderTimeout
-	}
-	if c.ReadTimeout <= 0 {
-		c.ReadTimeout = def.ReadTimeout
-	}
-	if c.WriteTimeout <= 0 {
-		c.WriteTimeout = def.WriteTimeout
-	}
-	if c.IdleTimeout <= 0 {
-		c.IdleTimeout = def.IdleTimeout
-	}
-	if c.ShutdownTimeout <= 0 {
-		c.ShutdownTimeout = def.ShutdownTimeout
-	}
-	return c
-}
-
-// Server 对 Gin Engine 和 http.Server 做薄封装，统一管理 slog 日志与优雅退出。
+// Server 对 Gin Engine 和 http.Server 做薄封装，
+// 统一管理 slog 日志、公共中间件、超时豁免与优雅退出。
 type Server struct {
-	cfg        Config
+	cfg        config.ServerConfig
 	logger     *slog.Logger
 	engine     *gin.Engine
 	httpServer *http.Server
@@ -78,9 +27,8 @@ type Server struct {
 }
 
 // NewServer 创建 Server 实例，并把 Gin 内部日志、访问日志、Recovery 与 net/http 错误日志统一接入 slog。
-func NewServer(cfg Config, log *slog.Logger) *Server {
-
-	cfg = cfg.withDefaults()
+func NewServer(cfg config.ServerConfig, log *slog.Logger) *Server {
+	cfg = fillDefaults(cfg)
 	if log == nil {
 		log = slog.Default()
 	}
@@ -94,15 +42,19 @@ func NewServer(cfg Config, log *slog.Logger) *Server {
 		middleware.RequestID(),
 		middleware.SlogLogger(log, middleware.LoggerConfig{SkipPaths: cfg.SkipLogPaths}),
 		middleware.SlogRecovery(log),
+		middleware.CORS(cfg.CORSAllowOrigin),
 	)
+	if cfg.RequestTimeout.Duration > 0 {
+		engine.Use(middleware.RequestTimeout(cfg.RequestTimeout.Duration, cfg.TimeoutSkipPrefixes...))
+	}
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           engine,
-		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-		ReadTimeout:       cfg.ReadTimeout,
-		WriteTimeout:      cfg.WriteTimeout,
-		IdleTimeout:       cfg.IdleTimeout,
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout.Duration,
+		ReadTimeout:       cfg.ReadTimeout.Duration,
+		WriteTimeout:      cfg.WriteTimeout.Duration,
+		IdleTimeout:       cfg.IdleTimeout.Duration,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelError),
 	}
 
@@ -112,6 +64,32 @@ func NewServer(cfg Config, log *slog.Logger) *Server {
 		engine:     engine,
 		httpServer: httpSrv,
 	}
+}
+
+func fillDefaults(cfg config.ServerConfig) config.ServerConfig {
+	def := config.Default().Server
+	if cfg.Addr == "" {
+		cfg.Addr = def.Addr
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = def.Mode
+	}
+	if cfg.ReadHeaderTimeout.Duration <= 0 {
+		cfg.ReadHeaderTimeout = def.ReadHeaderTimeout
+	}
+	if cfg.ReadTimeout.Duration <= 0 {
+		cfg.ReadTimeout = def.ReadTimeout
+	}
+	if cfg.WriteTimeout.Duration <= 0 {
+		cfg.WriteTimeout = def.WriteTimeout
+	}
+	if cfg.IdleTimeout.Duration <= 0 {
+		cfg.IdleTimeout = def.IdleTimeout
+	}
+	if cfg.ShutdownTimeout.Duration <= 0 {
+		cfg.ShutdownTimeout = def.ShutdownTimeout
+	}
+	return cfg
 }
 
 // Engine 返回底层 *gin.Engine，保留原生路由与第三方 Gin 中间件生态能力。
@@ -174,10 +152,10 @@ func (s *Server) RunWithSignals() error {
 
 func (s *Server) shutdown() error {
 	s.logger.Info("http server shutting down",
-		slog.Duration("timeout", s.cfg.ShutdownTimeout),
+		slog.Duration("timeout", s.cfg.ShutdownTimeout.Duration),
 	)
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout.Duration)
 	defer cancel()
 
 	var errs []error

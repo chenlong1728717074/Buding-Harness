@@ -1,11 +1,14 @@
 package web_test
 
 import (
+	"Buding-Harness/internal/config"
 	"Buding-Harness/internal/web"
 	"Buding-Harness/internal/web/router"
 	"Buding-Harness/pkg/logger"
 	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -22,14 +25,14 @@ func TestServerGracefulShutdownAndSlogOutput(t *testing.T) {
 		Output: &logBuf,
 	})
 
-	cfg := web.DefaultConfig()
-	cfg.Addr = "127.0.0.1:0" // 使用系统随机空闲端口避免冲突
+	cfg := config.Default().Server
+	cfg.Addr = "127.0.0.1:0"
 	cfg.Mode = gin.TestMode
-	cfg.ShutdownTimeout = 2 * time.Second
+	cfg.ShutdownTimeout = config.Duration{Duration: 2 * time.Second}
 
 	var hookOrder []string
 	srv := web.NewServer(cfg, log).
-		RegisterRoutes(router.Register).
+		RegisterRoutes(router.Register(cfg)).
 		OnShutdown(func(_ context.Context) error {
 			hookOrder = append(hookOrder, "first")
 			return nil
@@ -57,14 +60,42 @@ func TestServerGracefulShutdownAndSlogOutput(t *testing.T) {
 		t.Fatal("server shutdown timed out")
 	}
 
-	// 验证清理钩子按 LIFO 逆序执行
 	if !slices.Equal(hookOrder, []string{"second", "first"}) {
 		t.Fatalf("expected LIFO hook order [second first], got %v", hookOrder)
 	}
 
-	// 验证启动与退出日志均以统一 slog JSON 格式输出
 	logs := logBuf.String()
 	if !strings.Contains(logs, `"msg":"http server started"`) || !strings.Contains(logs, `"msg":"http server stopped cleanly"`) {
 		t.Fatalf("expected slog lifecycle logs, got: %s", logs)
+	}
+}
+
+func TestSlogRecoveryStreamSafety(t *testing.T) {
+	var logBuf bytes.Buffer
+	log, _ := logger.Init(logger.Config{
+		Level:  "info",
+		Format: "json",
+		Output: &logBuf,
+	})
+
+	cfg := config.Default().Server
+	cfg.Mode = gin.TestMode
+	srv := web.NewServer(cfg, log)
+
+	srv.Engine().GET("/panic-after-write", func(c *gin.Context) {
+		_, _ = c.Writer.WriteString("partial-stream-chunk")
+		panic("boom after write")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/panic-after-write", nil)
+	w := httptest.NewRecorder()
+	srv.Engine().ServeHTTP(w, req)
+
+	// 已写出流内容后发生 panic，不应追加 JSON 污染流
+	if w.Body.String() != "partial-stream-chunk" {
+		t.Fatalf("expected clean partial stream body without trailing JSON, got: %q", w.Body.String())
+	}
+	if !strings.Contains(logBuf.String(), `"msg":"http panic recovered"`) {
+		t.Fatalf("expected panic recovery slog entry, got: %s", logBuf.String())
 	}
 }
