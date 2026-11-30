@@ -8,4 +8,4 @@ request_timeout = "30s"   # 普通接口超时（0s 表示关闭）
 
 [log]
 level = "info"            # debug | info | warn | error
-format = "json"           # text | json
+format = "text"           # text | json
