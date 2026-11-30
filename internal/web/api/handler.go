@@ -185,46 +185,10 @@ func Bind[Req any](c *gin.Context) (*Req, error) {
 	return &req, nil
 }
 
-// Handle 包装带强类型请求和响应的纯业务函数（不耦合 gin.Context）。
-func Handle[Req any, Resp any](fn func(ctx context.Context, req *Req) (Resp, error)) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		req, err := Bind[Req](c)
-		if err != nil {
-			model.WriteError(c, model.BadRequest(err.Error()))
-			return
-		}
-
-		resp, err := fn(c.Request.Context(), req)
-		if err != nil {
-			model.WriteError(c, err)
-			return
-		}
-
-		model.WriteOK(c, resp)
-	}
-}
-
-// HandleMsg 包装只需返回成功文案的操作型接口（如创建、更新、删除）。
-func HandleMsg[Req any](fn func(ctx context.Context, req *Req) (string, error)) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		req, err := Bind[Req](c)
-		if err != nil {
-			model.WriteError(c, model.BadRequest(err.Error()))
-			return
-		}
-
-		msg, err := fn(c.Request.Context(), req)
-		if err != nil {
-			model.WriteError(c, err)
-			return
-		}
-
-		model.WriteOKMsg(c, msg)
-	}
-}
-
-// HandleWithContext 与 Handle 类似，但透出原生 *gin.Context（适合需访问 Cookie、ClientIP 或认证上下文的接口）。
-func HandleWithContext[Req any, Resp any](fn func(c *gin.Context, req *Req) (Resp, error)) gin.HandlerFunc {
+func wrapHandler[Req any, Resp any](
+	fn func(c *gin.Context, req *Req) (Resp, error),
+	write func(c *gin.Context, resp Resp),
+) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		req, err := Bind[Req](c)
 		if err != nil {
@@ -238,8 +202,27 @@ func HandleWithContext[Req any, Resp any](fn func(c *gin.Context, req *Req) (Res
 			return
 		}
 
-		model.WriteOK(c, resp)
+		write(c, resp)
 	}
+}
+
+// Handle 包装带强类型请求和响应的纯业务函数（不耦合 gin.Context）。
+func Handle[Req any, Resp any](fn func(ctx context.Context, req *Req) (Resp, error)) gin.HandlerFunc {
+	return wrapHandler(func(c *gin.Context, req *Req) (Resp, error) {
+		return fn(c.Request.Context(), req)
+	}, model.WriteOK[Resp])
+}
+
+// HandleMsg 包装只需返回成功文案的操作型接口（如创建、更新、删除）。
+func HandleMsg[Req any](fn func(ctx context.Context, req *Req) (string, error)) gin.HandlerFunc {
+	return wrapHandler(func(c *gin.Context, req *Req) (string, error) {
+		return fn(c.Request.Context(), req)
+	}, model.WriteOKMsg)
+}
+
+// HandleWithContext 与 Handle 类似，但透出原生 *gin.Context（适合需访问 Cookie、ClientIP 或认证上下文的接口）。
+func HandleWithContext[Req any, Resp any](fn func(c *gin.Context, req *Req) (Resp, error)) gin.HandlerFunc {
+	return wrapHandler(fn, model.WriteOK[Resp])
 }
 
 // HandleNoReq 用于无入参接口（如健康检查、全局状态查询等），省去定义空请求结构体。
