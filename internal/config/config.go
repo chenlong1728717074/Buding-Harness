@@ -36,8 +36,9 @@ func (d Duration) MarshalText() ([]byte, error) {
 
 // Config 为应用根配置。
 type Config struct {
-	Server ServerConfig `toml:"server"`
-	Log    LogConfig    `toml:"log"`
+	Server   ServerConfig   `toml:"server"`
+	Log      LogConfig      `toml:"log"`
+	Database DatabaseConfig `toml:"database"`
 }
 
 // ServerConfig 仅保留核心生产级 HTTP 服务配置。
@@ -52,6 +53,11 @@ type ServerConfig struct {
 type LogConfig struct {
 	Level  string `toml:"level"`
 	Format string `toml:"format"`
+}
+
+// DatabaseConfig 定义本地 SQLite 数据库配置。
+type DatabaseConfig struct {
+	Path string `toml:"path"`
 }
 
 // ToLoggerConfig 转换为 pkg/logger.Config。
@@ -74,6 +80,9 @@ func Default() Config {
 		Log: LogConfig{
 			Level:  "info",
 			Format: "json",
+		},
+		Database: DatabaseConfig{
+			Path: "data/buding.db",
 		},
 	}
 }
@@ -105,6 +114,9 @@ func (c Config) Validate() error {
 	if c.Server.ShutdownTimeout.Duration <= 0 {
 		return errors.New("server.shutdown_timeout must be greater than 0")
 	}
+	if strings.TrimSpace(c.Database.Path) == "" {
+		return errors.New("database.path cannot be empty")
+	}
 	return nil
 }
 
@@ -120,5 +132,8 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := strings.TrimSpace(os.Getenv("LOG_FORMAT")); v != "" {
 		cfg.Log.Format = v
+	}
+	if v := strings.TrimSpace(os.Getenv("DB_PATH")); v != "" {
+		cfg.Database.Path = v
 	}
 }

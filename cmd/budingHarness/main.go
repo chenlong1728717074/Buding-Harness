@@ -2,6 +2,7 @@ package main
 
 import (
 	"Buding-Harness/internal/config"
+	"Buding-Harness/internal/store"
 	"Buding-Harness/internal/web"
 	"Buding-Harness/internal/web/router"
 	"Buding-Harness/pkg/logger"
@@ -23,11 +24,19 @@ func main() {
 
 	log, _ := logger.Init(cfg.Log.ToLoggerConfig())
 
+	st, err := store.Open(cfg.Database.Path, log)
+	if err != nil {
+		log.Error("init store failed", slog.String("path", cfg.Database.Path), slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
 	srv := web.NewServer(cfg.Server, log).
 		RegisterRoutes(router.Register).
 		OnShutdown(func(_ context.Context) error {
-			// 在这里释放其他资源，例如关闭 MCP Manager、数据库连接等
-			slog.Info("cleanup resources done")
+			if err := st.Close(); err != nil {
+				return err
+			}
+			log.Info("sqlite store closed")
 			return nil
 		})
 
