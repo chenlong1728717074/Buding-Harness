@@ -13,6 +13,7 @@ import (
 )
 
 func main() {
+	//加载配置 默认在config下
 	configPath := flag.String("config", "configs/config.toml", "path to TOML config file")
 	flag.Parse()
 
@@ -22,8 +23,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	//初始化日志
 	log, _ := logger.Init(cfg.Log.ToLoggerConfig())
 
+	if cfg.Database.Path == "" {
+		cfg.Database.Path = config.Default().Database.Path
+	}
 	st, err := store.Open(cfg.Database.Path, log)
 	if err != nil {
 		log.Error("init store failed", slog.String("path", cfg.Database.Path), slog.String("error", err.Error()))
