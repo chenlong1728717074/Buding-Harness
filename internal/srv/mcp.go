@@ -5,9 +5,14 @@ import (
 	"Buding-Harness/internal/web/model/response"
 	pkgmcp "Buding-Harness/pkg/mcp"
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 )
+
+const defaultListFetchTimeout = 10 * time.Second
 
 // McpService 封装 MCP Server 的增删改查与启停状态管理。
 type McpService struct {
@@ -22,8 +27,8 @@ func NewMcpService(mgr *pkgmcp.Manager) *McpService {
 	return &McpService{mgr: mgr}
 }
 
-// List 支持按名称模糊过滤与分页查询 MCP Server 及其连接状态和暴露的全部工具能力。
-func (s *McpService) List(req *request.McpListRequest) response.PageResponse[response.McpResponse] {
+// List 支持按名称模糊过滤与分页查询 MCP Server，并对当前页已启用的 MCP 并发连接查询实时工具列表。
+func (s *McpService) List(ctx context.Context, req *request.McpListRequest) response.PageResponse[response.McpResponse] {
 	var (
 		keyword  string
 		page     int
@@ -45,28 +50,62 @@ func (s *McpService) List(req *request.McpListRequest) response.PageResponse[res
 	}
 	slices.Sort(names)
 
-	toolsByServer := s.groupToolsByServer()
-	all := make([]response.McpResponse, 0, len(names))
-	for _, name := range names {
-		all = append(all, s.buildSummary(name, cfgs[name], toolsByServer[name]))
+	// 先对名称分页，只对当前页的 MCP Server 发起实时连接与工具查询
+	pagedNames := response.BuildPageResponse(names, page, pageSize)
+	items := make([]response.McpResponse, len(pagedNames.Items))
+
+	fetchCtx, cancel := context.WithTimeout(ctx, defaultListFetchTimeout)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	for i, name := range pagedNames.Items {
+		cfg := cfgs[name]
+		wg.Add(1)
+		go func(idx int, serverName string, serverCfg pkgmcp.ServerConfig) {
+			defer wg.Done()
+			routes, connected, err := s.mgr.FetchServerTools(fetchCtx, serverName)
+			if err != nil {
+				slog.WarnContext(fetchCtx, "fetch mcp tools failed",
+					slog.String("server", serverName),
+					slog.String("error", err.Error()),
+				)
+			}
+			items[idx] = buildSummary(serverName, serverCfg, connected, routesToToolResponses(routes))
+		}(i, name, cfg)
 	}
-	return response.BuildPageResponse(all, page, pageSize)
+	wg.Wait()
+
+	return response.PageResponse[response.McpResponse]{
+		Items:     items,
+		Total:     pagedNames.Total,
+		Page:      pagedNames.Page,
+		PageSize:  pagedNames.PageSize,
+		TotalPage: pagedNames.TotalPage,
+	}
 }
 
-// Get 查询单个 MCP Server 的完整配置与全部工具能力。
-func (s *McpService) Get(name string) (*response.McpInfoResponse, error) {
+// Get 查询单个 MCP Server 的完整配置与实时工具能力。
+func (s *McpService) Get(ctx context.Context, name string) (*response.McpInfoResponse, error) {
 	cfg, ok := s.mgr.GetConfig(name)
 	if !ok {
 		return nil, response.NotFound("mcp server not found: " + name)
 	}
-	return s.buildInfo(name, cfg, s.listServerTools(name)), nil
+
+	fetchCtx, cancel := context.WithTimeout(ctx, defaultListFetchTimeout)
+	defer cancel()
+
+	routes, connected, err := s.mgr.FetchServerTools(fetchCtx, name)
+	if err != nil {
+		slog.WarnContext(fetchCtx, "fetch mcp tools failed",
+			slog.String("server", name),
+			slog.String("error", err.Error()),
+		)
+	}
+	return buildInfo(name, cfg, connected, routesToToolResponses(routes)), nil
 }
 
 // Create 新增 MCP Server 配置并在启用状态下立即建立连接。
 func (s *McpService) Create(ctx context.Context, req *request.McpRequest) (*response.McpInfoResponse, error) {
-	if err := pkgmcp.ValidateServerName(req.Name); err != nil {
-		return nil, response.BadRequest(err.Error())
-	}
 	if _, exists := s.mgr.GetConfig(req.Name); exists {
 		return nil, response.BadRequest("mcp server already exists: " + req.Name)
 	}
@@ -75,7 +114,7 @@ func (s *McpService) Create(ctx context.Context, req *request.McpRequest) (*resp
 	if err := s.mgr.AddServer(ctx, req.Name, cfg); err != nil {
 		return nil, response.Internal("add mcp server failed", err)
 	}
-	return s.Get(req.Name)
+	return s.Get(ctx, req.Name)
 }
 
 // Update 修改已有 MCP Server 配置并热重启连接。
@@ -88,7 +127,7 @@ func (s *McpService) Update(ctx context.Context, req *request.McpRequest) (*resp
 	if err := s.mgr.UpdateServer(ctx, req.Name, cfg); err != nil {
 		return nil, response.Internal("update mcp server failed", err)
 	}
-	return s.Get(req.Name)
+	return s.Get(ctx, req.Name)
 }
 
 // UpdateStatus 切换 MCP Server 的启用/禁用状态（启用时立即重连，禁用时断开连接）。
@@ -102,7 +141,7 @@ func (s *McpService) UpdateStatus(ctx context.Context, req *response.StatusReque
 	if err := s.mgr.UpdateServer(ctx, req.Key, cfg); err != nil {
 		return nil, response.Internal("update mcp server status failed", err)
 	}
-	return s.Get(req.Key)
+	return s.Get(ctx, req.Key)
 }
 
 // Delete 删除 MCP Server 配置并关闭对应连接。
@@ -116,27 +155,23 @@ func (s *McpService) Delete(name string) error {
 	return nil
 }
 
-func (s *McpService) groupToolsByServer() map[string][]response.McpToolResponse {
-	routes := s.mgr.ListTools()
-	grouped := make(map[string][]response.McpToolResponse)
+func routesToToolResponses(routes []pkgmcp.ToolRoute) []response.McpToolResponse {
+	tools := make([]response.McpToolResponse, 0, len(routes))
 	for _, r := range routes {
-		grouped[r.ServerName] = append(grouped[r.ServerName], toToolResponse(r))
-	}
-	return grouped
-}
-
-func (s *McpService) listServerTools(name string) []response.McpToolResponse {
-	routes := s.mgr.ListTools()
-	tools := make([]response.McpToolResponse, 0)
-	for _, r := range routes {
-		if r.ServerName == name {
-			tools = append(tools, toToolResponse(r))
+		item := response.McpToolResponse{
+			FullName: r.FullName,
+			Name:     r.OriginalName,
 		}
+		if r.Tool != nil {
+			item.Description = r.Tool.Description
+			item.InputSchema = r.Tool.InputSchema
+		}
+		tools = append(tools, item)
 	}
 	return tools
 }
 
-func (s *McpService) buildSummary(name string, cfg pkgmcp.ServerConfig, tools []response.McpToolResponse) response.McpResponse {
+func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, tools []response.McpToolResponse) response.McpResponse {
 	if tools == nil {
 		tools = []response.McpToolResponse{}
 	}
@@ -148,15 +183,15 @@ func (s *McpService) buildSummary(name string, cfg pkgmcp.ServerConfig, tools []
 		Name:      name,
 		Type:      inferTransportType(cfg),
 		Status:    status,
-		Connected: s.mgr.IsConnected(name),
+		Connected: connected,
 		ToolCount: len(tools),
 		Tools:     tools,
 	}
 }
 
-func (s *McpService) buildInfo(name string, cfg pkgmcp.ServerConfig, tools []response.McpToolResponse) *response.McpInfoResponse {
+func buildInfo(name string, cfg pkgmcp.ServerConfig, connected bool, tools []response.McpToolResponse) *response.McpInfoResponse {
 	return &response.McpInfoResponse{
-		McpResponse:    s.buildSummary(name, cfg, tools),
+		McpResponse:    buildSummary(name, cfg, connected, tools),
 		Command:        cfg.Command,
 		Args:           cfg.Args,
 		Env:            cfg.Env,
@@ -177,18 +212,6 @@ func toServerConfig(req *request.McpRequest) pkgmcp.ServerConfig {
 		ToolTimeoutSec: req.ToolTimeoutSec,
 		Disabled:       req.Disabled,
 	}
-}
-
-func toToolResponse(r pkgmcp.ToolRoute) response.McpToolResponse {
-	item := response.McpToolResponse{
-		FullName: r.FullName,
-		Name:     r.OriginalName,
-	}
-	if r.Tool != nil {
-		item.Description = r.Tool.Description
-		item.InputSchema = r.Tool.InputSchema
-	}
-	return item
 }
 
 func inferTransportType(cfg pkgmcp.ServerConfig) string {

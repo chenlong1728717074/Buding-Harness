@@ -192,7 +192,7 @@ func wrapHandler[Req any, Resp any](
 	return func(c *gin.Context) {
 		req, err := Bind[Req](c)
 		if err != nil {
-			response.WriteError(c, response.BadRequest(err.Error()))
+			response.WriteError(c, response.BadRequest(formatBindError(err)))
 			return
 		}
 
@@ -218,6 +218,13 @@ func HandleMsg[Req any](fn func(ctx context.Context, req *Req) (string, error)) 
 	return wrapHandler(func(c *gin.Context, req *Req) (string, error) {
 		return fn(c.Request.Context(), req)
 	}, response.WriteOKMsg)
+}
+
+// HandleNoResp 包装无返回数据的操作型接口（如删除），业务函数只需返回 error。
+func HandleNoResp[Req any](fn func(ctx context.Context, req *Req) error) gin.HandlerFunc {
+	return wrapHandler(func(c *gin.Context, req *Req) (response.Empty, error) {
+		return response.Empty{}, fn(c.Request.Context(), req)
+	}, response.WriteOK[response.Empty])
 }
 
 // HandleWithContext 与 Handle 类似，但透出原生 *gin.Context（适合需访问 Cookie、ClientIP 或认证上下文的接口）。

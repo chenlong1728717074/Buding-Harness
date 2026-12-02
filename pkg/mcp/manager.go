@@ -286,6 +286,68 @@ func (m *Manager) ListConfigs() map[string]ServerConfig {
 	return out
 }
 
+// FetchServerTools 确保指定且已启用的 MCP Server 处于连接状态，并实时查询其暴露的全部工具列表。
+// 若 Server 被禁用则返回 (nil, false, nil)；若连接或查询失败则返回对应错误与当前连接状态。
+func (m *Manager) FetchServerTools(ctx context.Context, name string) ([]ToolRoute, bool, error) {
+	cfg, ok := m.GetConfig(name)
+	if !ok {
+		return nil, false, fmt.Errorf("mcp server %q not found", name)
+	}
+	if cfg.Disabled {
+		return nil, false, nil
+	}
+
+	// 若尚未连接则立即尝试连接（connectServer 内部会拉取并缓存工具列表）
+	if !m.IsConnected(name) {
+		if err := m.connectServer(ctx, name, cfg); err != nil {
+			return nil, false, err
+		}
+		return m.listServerRoutes(name), true, nil
+	}
+
+	// 已连接时直接向活跃 Session 实时拉取最新工具列表
+	_, sess, err := m.acquire(name)
+	if err != nil {
+		return nil, false, err
+	}
+	defer m.wg.Done()
+
+	routes := make([]ToolRoute, 0)
+	if initRes := sess.InitializeResult(); initRes != nil && initRes.Capabilities.Tools != nil {
+		for tool, iterErr := range sess.Tools(ctx, nil) {
+			if iterErr != nil {
+				return m.listServerRoutes(name), true, iterErr
+			}
+			routes = append(routes, ToolRoute{
+				FullName:     buildFullToolName(name, tool.Name),
+				ServerName:   name,
+				OriginalName: tool.Name,
+				Tool:         tool,
+			})
+		}
+	}
+	slices.SortFunc(routes, func(a, b ToolRoute) int {
+		return strings.Compare(a.FullName, b.FullName)
+	})
+	return routes, true, nil
+}
+
+func (m *Manager) listServerRoutes(serverName string) []ToolRoute {
+	m.mu.RLock()
+	routes := make([]ToolRoute, 0)
+	for _, r := range m.routes {
+		if r.ServerName == serverName {
+			routes = append(routes, r)
+		}
+	}
+	m.mu.RUnlock()
+
+	slices.SortFunc(routes, func(a, b ToolRoute) int {
+		return strings.Compare(a.FullName, b.FullName)
+	})
+	return routes
+}
+
 // ListTools 返回所有已连接 Server 暴露的工具路由列表，按 FullName 升序排列（顺序稳定）。
 func (m *Manager) ListTools() []ToolRoute {
 	m.mu.RLock()

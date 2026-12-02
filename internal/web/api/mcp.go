@@ -28,17 +28,17 @@ func (a *McpApi) Register(g *gin.RouterGroup) {
 	g.POST("", Handle(a.Create))
 	g.PUT("/status", Handle(a.UpdateStatus))
 	g.PUT("/:name", Handle(a.Update))
-	g.DELETE("/:name", HandleMsg(a.Delete))
+	g.DELETE("/:name", HandleNoResp(a.Delete))
 }
 
-// List 分页及按名称模糊查询 MCP Server 及其暴露的所有工具能力。
-func (a *McpApi) List(_ context.Context, req *request.McpListRequest) (response.PageResponse[response.McpResponse], error) {
-	return a.srv.List(req), nil
+// List 分页及按名称模糊查询 MCP Server，并实时连接查出其全部工具能力。
+func (a *McpApi) List(ctx context.Context, req *request.McpListRequest) (response.PageResponse[response.McpResponse], error) {
+	return a.srv.List(ctx, req), nil
 }
 
 // Get 查询单个 MCP Server 详情及其全部工具能力。
-func (a *McpApi) Get(_ context.Context, req *request.McpNameRequest) (*response.McpInfoResponse, error) {
-	return a.srv.Get(req.Name)
+func (a *McpApi) Get(ctx context.Context, req *request.McpNameRequest) (*response.McpInfoResponse, error) {
+	return a.srv.Get(ctx, req.Name)
 }
 
 // Create 新增 MCP Server。
@@ -56,10 +56,7 @@ func (a *McpApi) UpdateStatus(ctx context.Context, req *response.StatusRequest) 
 	return a.srv.UpdateStatus(ctx, req)
 }
 
-// Delete 删除 MCP Server。
-func (a *McpApi) Delete(_ context.Context, req *request.McpNameRequest) (string, error) {
-	if err := a.srv.Delete(req.Name); err != nil {
-		return "", err
-	}
-	return "删除成功", nil
+// Delete 删除 MCP Server（直接返回 error）。
+func (a *McpApi) Delete(_ context.Context, req *request.McpNameRequest) error {
+	return a.srv.Delete(req.Name)
 }
