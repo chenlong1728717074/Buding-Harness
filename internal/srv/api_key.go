@@ -6,13 +6,17 @@ import (
 	"Buding-Harness/internal/web/model/response"
 	pkgauth "Buding-Harness/pkg/auth"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 )
 
-// APIKeyService 封装外部访问 Key 的创建、删除、分页列表查询与密钥解析。
+const lastUsedUpdateInterval = time.Minute
+
+// APIKeyService 封装外部访问 Key 的创建、删除、分页列表查询与鉴权校验。
 type APIKeyService struct {
 	db    *gorm.DB
 	codec *pkgauth.KeyCodec
@@ -127,6 +131,59 @@ func (s *APIKeyService) ParseKey(rawKey string) (pkgauth.KeyClaims, error) {
 		return pkgauth.KeyClaims{}, response.BadRequest("auth.secret 未配置")
 	}
 	return s.codec.Parse(rawKey)
+}
+
+// Verify 执行外部访问密钥两步鉴权：
+//  1. 无状态 AES-GCM 解密并校验 start_at / end_at 时间窗（非法或过期直接拒绝，不查库）；
+//  2. 按主键 ID 查 api_keys 确认未被删除且处于启用状态，并节流更新最近使用时间与来源 IP。
+func (s *APIKeyService) Verify(ctx context.Context, rawKey, clientIP string) (*pkgauth.KeyClaims, error) {
+	if s.codec == nil {
+		return nil, response.Unauthorized("外部访问未启用：auth.secret 未配置")
+	}
+
+	claims, err := s.codec.Parse(rawKey)
+	if err != nil {
+		return nil, response.Unauthorized("无效的访问密钥")
+	}
+
+	now := time.Now()
+	if err := claims.CheckTime(now); err != nil {
+		switch {
+		case errors.Is(err, pkgauth.ErrKeyNotYetValid):
+			return nil, response.Unauthorized("访问密钥尚未生效")
+		case errors.Is(err, pkgauth.ErrKeyExpired):
+			return nil, response.Unauthorized("访问密钥已过期")
+		default:
+			return nil, response.Unauthorized(err.Error())
+		}
+	}
+
+	var rec model.APIKey
+	if err := s.db.WithContext(ctx).First(&rec, "id = ?", claims.ID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, response.Unauthorized("访问密钥不存在或已被吊销")
+		}
+		return nil, response.Internal("verify api key failed", err)
+	}
+	if !rec.Enabled {
+		return nil, response.Unauthorized("访问密钥已禁用")
+	}
+
+	// 节流更新最近使用时间与 IP，避免高频请求频繁写入 SQLite。
+	clientIP = strings.TrimSpace(clientIP)
+	if rec.LastUsedAt == nil || now.Sub(*rec.LastUsedAt) >= lastUsedUpdateInterval || (clientIP != "" && rec.LastUsedIP != clientIP) {
+		if err := s.db.WithContext(ctx).Model(&model.APIKey{}).Where("id = ?", rec.ID).Updates(map[string]any{
+			"last_used_at": now,
+			"last_used_ip": clientIP,
+		}).Error; err != nil {
+			slog.WarnContext(ctx, "update api key last used info failed",
+				slog.String("id", rec.ID),
+				slog.String("error", err.Error()),
+			)
+		}
+	}
+
+	return &claims, nil
 }
 
 func toAPIKeyResponse(rec model.APIKey) response.APIKeyResponse {

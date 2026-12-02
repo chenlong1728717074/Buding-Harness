@@ -4,6 +4,7 @@ import (
 	"Buding-Harness/internal/srv"
 	"Buding-Harness/internal/store"
 	"Buding-Harness/internal/web/api"
+	"Buding-Harness/internal/web/middleware"
 	pkgmcp "Buding-Harness/pkg/mcp"
 
 	"github.com/gin-gonic/gin"
@@ -20,10 +21,21 @@ func Register(deps Deps) func(*gin.Engine) {
 	return func(r *gin.Engine) {
 		r.GET("/health", api.HandleNoReq(api.Health))
 
-		v1 := r.Group("/api/v1")
-		api.NewMcpApi(v1.Group("/mcp"), srv.NewMcpService(pkgmcp.Global()))
+		var (
+			keySrv   *srv.APIKeyService
+			verifier middleware.KeyVerifier
+		)
 		if deps.Store != nil {
-			api.NewAPIKeyApi(v1.Group("/keys"), srv.NewAPIKeyService(deps.Store.DB(), deps.AuthSecret))
+			keySrv = srv.NewAPIKeyService(deps.Store.DB(), deps.AuthSecret)
+			verifier = keySrv
+		}
+
+		v1 := r.Group("/api/v1")
+		v1.Use(middleware.Auth(verifier))
+
+		api.NewMcpApi(v1.Group("/mcp"), srv.NewMcpService(pkgmcp.Global()))
+		if keySrv != nil {
+			api.NewAPIKeyApi(v1.Group("/keys", middleware.LocalOnly()), keySrv)
 		}
 	}
 }
