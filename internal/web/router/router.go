@@ -6,6 +6,7 @@ import (
 	"Buding-Harness/internal/web/api"
 	"Buding-Harness/internal/web/middleware"
 	pkgmcp "Buding-Harness/pkg/mcp"
+	pkgskills "Buding-Harness/pkg/skills"
 
 	"github.com/gin-gonic/gin"
 )
@@ -34,6 +35,7 @@ func Register(deps Deps) func(*gin.Engine) {
 		v1.Use(middleware.Auth(verifier))
 
 		api.NewMcpApi(v1.Group("/mcp"), srv.NewMcpService(pkgmcp.Global()))
+		api.NewSkillsApi(v1.Group("/skills"), srv.NewSkillsService(pkgskills.NewSkillLoader()))
 		if keySrv != nil {
 			api.NewAPIKeyApi(v1.Group("/keys", middleware.LocalOnly()), keySrv)
 		}
