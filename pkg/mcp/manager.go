@@ -253,6 +253,27 @@ func (m *Manager) RemoveServer(name string) error {
 	return m.persist(snap, seq)
 }
 
+// ConfigPath 返回当前 Manager 绑定的 mcp.json 配置文件路径
+func (m *Manager) ConfigPath() string {
+	return m.configPath
+}
+
+// ReloadConfigs 从磁盘重新加载 mcp.json 到内存配置表（不影响现有已建立的连接），
+// 避免手动编辑 mcp.json 后查询不到最新配置。
+func (m *Manager) ReloadConfigs() error {
+	if m.configPath == "" {
+		return nil
+	}
+	cfgFile, err := LoadConfigFile(m.configPath)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.configs = cfgFile.MCPServers
+	m.mu.Unlock()
+	return nil
+}
+
 // GetConfig 返回指定 MCP Server 配置的深拷贝
 func (m *Manager) GetConfig(name string) (ServerConfig, bool) {
 	m.mu.RLock()
@@ -305,31 +326,45 @@ func (m *Manager) FetchServerTools(ctx context.Context, name string) ([]ToolRout
 		return m.listServerRoutes(name), true, nil
 	}
 
-	// 已连接时直接向活跃 Session 实时拉取最新工具列表
-	_, sess, err := m.acquire(name)
+	// 已连接时直接向活跃 Session 实时拉取最新工具列表；若会话失效则尝试重连一次
+	conn, sess, err := m.acquire(name)
 	if err != nil {
 		return nil, false, err
 	}
 	defer m.wg.Done()
 
-	routes := make([]ToolRoute, 0)
-	if initRes := sess.InitializeResult(); initRes != nil && initRes.Capabilities.Tools != nil {
-		for tool, iterErr := range sess.Tools(ctx, nil) {
-			if iterErr != nil {
-				return m.listServerRoutes(name), true, iterErr
-			}
-			routes = append(routes, ToolRoute{
-				FullName:     buildFullToolName(name, tool.Name),
-				ServerName:   name,
-				OriginalName: tool.Name,
-				Tool:         tool,
-			})
+	routes, iterErr := collectSessionTools(ctx, name, sess)
+	if iterErr != nil && isSessionInvalidError(iterErr) {
+		m.logger.Warn("mcp session invalid when listing tools, reconnecting", "server", name, "err", iterErr)
+		newSess, reconnErr := m.reconnect(ctx, conn, sess)
+		if reconnErr != nil {
+			return m.listServerRoutes(name), false, fmt.Errorf("%w (reconnect failed: %v)", iterErr, reconnErr)
 		}
+		routes, iterErr = collectSessionTools(ctx, name, newSess)
+	}
+	if iterErr != nil {
+		return m.listServerRoutes(name), true, iterErr
+	}
+	return routes, true, nil
+}
+
+func collectSessionTools(ctx context.Context, serverName string, sess *mcp.ClientSession) ([]ToolRoute, error) {
+	routes := make([]ToolRoute, 0)
+	for tool, err := range sess.Tools(ctx, nil) {
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, ToolRoute{
+			FullName:     buildFullToolName(serverName, tool.Name),
+			ServerName:   serverName,
+			OriginalName: tool.Name,
+			Tool:         tool,
+		})
 	}
 	slices.SortFunc(routes, func(a, b ToolRoute) int {
 		return strings.Compare(a.FullName, b.FullName)
 	})
-	return routes, true, nil
+	return routes, nil
 }
 
 func (m *Manager) listServerRoutes(serverName string) []ToolRoute {

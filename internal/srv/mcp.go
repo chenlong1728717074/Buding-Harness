@@ -8,11 +8,10 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
-const defaultListFetchTimeout = 10 * time.Second
+const defaultFetchToolsTimeout = 10 * time.Second
 
 // McpService 封装 MCP Server 的增删改查与启停状态管理。
 type McpService struct {
@@ -27,8 +26,12 @@ func NewMcpService(mgr *pkgmcp.Manager) *McpService {
 	return &McpService{mgr: mgr}
 }
 
-// List 支持按名称模糊过滤与分页查询 MCP Server，并对当前页已启用的 MCP 并发连接查询实时工具列表。
-func (s *McpService) List(ctx context.Context, req *request.McpListRequest) response.PageResponse[response.McpResponse] {
+// List 支持按名称模糊过滤与分页查询 MCP Server 概览（不连接 MCP，不查询 tools）。
+func (s *McpService) List(req *request.McpListRequest) response.PageResponse[response.McpResponse] {
+	if err := s.mgr.ReloadConfigs(); err != nil {
+		slog.Warn("reload mcp config failed", slog.String("path", s.mgr.ConfigPath()), slog.String("error", err.Error()))
+	}
+
 	var (
 		keyword  string
 		page     int
@@ -50,30 +53,11 @@ func (s *McpService) List(ctx context.Context, req *request.McpListRequest) resp
 	}
 	slices.Sort(names)
 
-	// 先对名称分页，只对当前页的 MCP Server 发起实时连接与工具查询
 	pagedNames := response.BuildPageResponse(names, page, pageSize)
-	items := make([]response.McpResponse, len(pagedNames.Items))
-
-	fetchCtx, cancel := context.WithTimeout(ctx, defaultListFetchTimeout)
-	defer cancel()
-
-	var wg sync.WaitGroup
-	for i, name := range pagedNames.Items {
-		cfg := cfgs[name]
-		wg.Add(1)
-		go func(idx int, serverName string, serverCfg pkgmcp.ServerConfig) {
-			defer wg.Done()
-			routes, connected, err := s.mgr.FetchServerTools(fetchCtx, serverName)
-			if err != nil {
-				slog.WarnContext(fetchCtx, "fetch mcp tools failed",
-					slog.String("server", serverName),
-					slog.String("error", err.Error()),
-				)
-			}
-			items[idx] = buildSummary(serverName, serverCfg, connected, routesToToolResponses(routes))
-		}(i, name, cfg)
+	items := make([]response.McpResponse, 0, len(pagedNames.Items))
+	for _, name := range pagedNames.Items {
+		items = append(items, buildSummary(name, cfgs[name], s.mgr.IsConnected(name)))
 	}
-	wg.Wait()
 
 	return response.PageResponse[response.McpResponse]{
 		Items:     items,
@@ -84,14 +68,18 @@ func (s *McpService) List(ctx context.Context, req *request.McpListRequest) resp
 	}
 }
 
-// Get 查询单个 MCP Server 的完整配置与实时工具能力。
+// Get 查询单个 MCP Server 的完整配置，并实时连接 MCP 查询其全部工具能力。
 func (s *McpService) Get(ctx context.Context, name string) (*response.McpInfoResponse, error) {
+	if err := s.mgr.ReloadConfigs(); err != nil {
+		slog.Warn("reload mcp config failed", slog.String("path", s.mgr.ConfigPath()), slog.String("error", err.Error()))
+	}
+
 	cfg, ok := s.mgr.GetConfig(name)
 	if !ok {
 		return nil, response.NotFound("mcp server not found: " + name)
 	}
 
-	fetchCtx, cancel := context.WithTimeout(ctx, defaultListFetchTimeout)
+	fetchCtx, cancel := context.WithTimeout(ctx, defaultFetchToolsTimeout)
 	defer cancel()
 
 	routes, connected, err := s.mgr.FetchServerTools(fetchCtx, name)
@@ -171,10 +159,7 @@ func routesToToolResponses(routes []pkgmcp.ToolRoute) []response.McpToolResponse
 	return tools
 }
 
-func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, tools []response.McpToolResponse) response.McpResponse {
-	if tools == nil {
-		tools = []response.McpToolResponse{}
-	}
+func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool) response.McpResponse {
 	status := response.StatusEnabled
 	if cfg.Disabled {
 		status = response.StatusDisabled
@@ -184,20 +169,23 @@ func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, tools []
 		Type:      inferTransportType(cfg),
 		Status:    status,
 		Connected: connected,
-		ToolCount: len(tools),
-		Tools:     tools,
 	}
 }
 
 func buildInfo(name string, cfg pkgmcp.ServerConfig, connected bool, tools []response.McpToolResponse) *response.McpInfoResponse {
+	if tools == nil {
+		tools = []response.McpToolResponse{}
+	}
 	return &response.McpInfoResponse{
-		McpResponse:    buildSummary(name, cfg, connected, tools),
+		McpResponse:    buildSummary(name, cfg, connected),
 		Command:        cfg.Command,
 		Args:           cfg.Args,
 		Env:            cfg.Env,
 		URL:            cfg.URL,
 		Headers:        cfg.Headers,
 		ToolTimeoutSec: cfg.ToolTimeoutSec,
+		ToolCount:      len(tools),
+		Tools:          tools,
 	}
 }
 

@@ -31,12 +31,12 @@ func (a *McpApi) Register(g *gin.RouterGroup) {
 	g.DELETE("/:name", HandleNoResp(a.Delete))
 }
 
-// List 分页及按名称模糊查询 MCP Server，并实时连接查出其全部工具能力。
-func (a *McpApi) List(ctx context.Context, req *request.McpListRequest) (response.PageResponse[response.McpResponse], error) {
-	return a.srv.List(ctx, req), nil
+// List 分页及按名称模糊查询 MCP Server 概览（不查 tools）。
+func (a *McpApi) List(_ context.Context, req *request.McpListRequest) (response.PageResponse[response.McpResponse], error) {
+	return a.srv.List(req), nil
 }
 
-// Get 查询单个 MCP Server 详情及其全部工具能力。
+// Get 查询单个 MCP Server 详情，并实时连接查出其全部工具能力。
 func (a *McpApi) Get(ctx context.Context, req *request.McpNameRequest) (*response.McpInfoResponse, error) {
 	return a.srv.Get(ctx, req.Name)
 }

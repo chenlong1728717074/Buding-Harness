@@ -39,8 +39,15 @@ func main() {
 	// 启动时加载并连接已启用的 MCP Server（部分连接失败仅记录告警，不阻断服务启动）
 	mcpMgr := pkgmcp.Global()
 	if err := mcpMgr.LoadAndConnect(context.Background()); err != nil {
-		log.Warn("load mcp servers finished with errors", slog.String("error", err.Error()))
+		log.Warn("load mcp servers finished with errors",
+			slog.String("path", mcpMgr.ConfigPath()),
+			slog.String("error", err.Error()),
+		)
 	}
+	log.Info("mcp config loaded",
+		slog.String("path", mcpMgr.ConfigPath()),
+		slog.Int("count", len(mcpMgr.ListConfigs())),
+	)
 
 	srv := web.NewServer(cfg.Server, log).
 		RegisterRoutes(router.Register).
