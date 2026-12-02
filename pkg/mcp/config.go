@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"Buding-Harness/pkg"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -29,7 +28,7 @@ var reServerName = regexp.MustCompile(`^[a-zA-Z0-9-]+$`)
 // utf8BOM 是部分 Windows 编辑器保存 JSON 时会写入的 BOM，json.Unmarshal 无法识别。
 var utf8BOM = []byte("\xef\xbb\xbf")
 
-// ConfigFile 对应 ~/.agents/mcp.json 的根结构
+// ConfigFile 对应当前工作目录下 mcp.json 的根结构
 type ConfigFile struct {
 	MCPServers map[string]ServerConfig `json:"mcpServers"`
 }
@@ -69,13 +68,13 @@ func ValidateServerName(name string) error {
 	return nil
 }
 
-// DefaultConfigPath 返回默认的 ~/.agents/mcp.json 绝对路径
+// DefaultConfigPath 返回当前工作目录下的 mcp.json 绝对路径
 func DefaultConfigPath() (string, error) {
-	home, err := os.UserHomeDir()
+	wd, err := os.Getwd()
 	if err != nil {
-		return "", fmt.Errorf("get user home dir: %w", err)
+		return "", fmt.Errorf("get working dir: %w", err)
 	}
-	return filepath.Join(home, pkg.AgentsDirName, defaultConfigFile), nil
+	return filepath.Join(wd, defaultConfigFile), nil
 }
 
 // LoadConfigFile 从指定路径读取 mcp.json；文件不存在、为空或只含空白字符时返回空配置

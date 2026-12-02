@@ -12,7 +12,12 @@ import (
 	"time"
 )
 
-const defaultFetchToolsTimeout = 10 * time.Second
+const (
+	defaultFetchToolsTimeout = 10 * time.Second
+
+	reasonServerDisabled = "服务已禁用"
+	reasonNoToolsExposed = "已连接，但该 MCP 服务未返回任何 tools"
+)
 
 // McpService 封装 MCP Server 的增删改查与启停状态管理。
 type McpService struct {
@@ -27,7 +32,7 @@ func NewMcpService(mgr *pkgmcp.Manager) *McpService {
 	return &McpService{mgr: mgr}
 }
 
-// List 支持按名称模糊过滤与分页查询 MCP Server，实时检测工具数量并仅返回工具数 > 0 的服务（不返回 tools 明细）。
+// List 支持按名称模糊过滤与分页查询 MCP Server，并发探测当前页的工具数量并返回读取失败/无工具原因（不返回 tools 明细）。
 func (s *McpService) List(ctx context.Context, req *request.McpListRequest) response.PageResponse[response.McpResponse] {
 	if err := s.mgr.ReloadConfigs(); err != nil {
 		slog.Warn("reload mcp config failed", slog.String("path", s.mgr.ConfigPath()), slog.String("error", err.Error()))
@@ -46,10 +51,7 @@ func (s *McpService) List(ctx context.Context, req *request.McpListRequest) resp
 
 	cfgs := s.mgr.ListConfigs()
 	names := make([]string, 0, len(cfgs))
-	for name, cfg := range cfgs {
-		if cfg.Disabled {
-			continue
-		}
+	for name := range cfgs {
 		if keyword != "" && !strings.Contains(strings.ToLower(name), keyword) {
 			continue
 		}
@@ -57,42 +59,36 @@ func (s *McpService) List(ctx context.Context, req *request.McpListRequest) resp
 	}
 	slices.Sort(names)
 
-	fetched := make([]*response.McpResponse, len(names))
-	var wg sync.WaitGroup
-	for i, name := range names {
-		wg.Add(1)
-		go func(idx int, serverName string, cfg pkgmcp.ServerConfig) {
-			defer wg.Done()
-			fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout(cfg))
-			defer cancel()
+	pagedNames := response.BuildPageResponse(names, page, pageSize)
+	items := make([]response.McpResponse, len(pagedNames.Items))
 
-			routes, connected, err := s.mgr.FetchServerTools(fetchCtx, serverName)
-			if err != nil {
-				slog.WarnContext(fetchCtx, "fetch mcp tools failed",
-					slog.String("server", serverName),
-					slog.String("error", err.Error()),
-				)
-			}
-			if len(routes) == 0 {
-				return
-			}
-			item := buildSummary(serverName, cfg, connected, len(routes))
-			fetched[idx] = &item
-		}(i, name, cfgs[name])
+	var wg sync.WaitGroup
+	for i, name := range pagedNames.Items {
+		cfg := cfgs[name]
+		if cfg.Disabled {
+			items[i] = buildSummary(name, cfg, false, 0, reasonServerDisabled)
+			continue
+		}
+
+		wg.Add(1)
+		go func(idx int, serverName string, serverCfg pkgmcp.ServerConfig) {
+			defer wg.Done()
+			routes, connected, reason := s.probeServerTools(ctx, serverName, serverCfg)
+			items[idx] = buildSummary(serverName, serverCfg, connected, len(routes), reason)
+		}(i, name, cfg)
 	}
 	wg.Wait()
 
-	validItems := make([]response.McpResponse, 0, len(names))
-	for _, item := range fetched {
-		if item != nil {
-			validItems = append(validItems, *item)
-		}
+	return response.PageResponse[response.McpResponse]{
+		Items:     items,
+		Total:     pagedNames.Total,
+		Page:      pagedNames.Page,
+		PageSize:  pagedNames.PageSize,
+		TotalPage: pagedNames.TotalPage,
 	}
-
-	return response.BuildPageResponse(validItems, page, pageSize)
 }
 
-// Get 查询单个 MCP Server 的完整配置，并实时连接 MCP 查询其全部工具能力。
+// Get 查询单个 MCP Server 的完整配置，并实时连接 MCP 查询其全部工具能力与失败原因。
 func (s *McpService) Get(ctx context.Context, name string) (*response.McpInfoResponse, error) {
 	if err := s.mgr.ReloadConfigs(); err != nil {
 		slog.Warn("reload mcp config failed", slog.String("path", s.mgr.ConfigPath()), slog.String("error", err.Error()))
@@ -102,18 +98,12 @@ func (s *McpService) Get(ctx context.Context, name string) (*response.McpInfoRes
 	if !ok {
 		return nil, response.NotFound("mcp server not found: " + name)
 	}
-
-	fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout(cfg))
-	defer cancel()
-
-	routes, connected, err := s.mgr.FetchServerTools(fetchCtx, name)
-	if err != nil {
-		slog.WarnContext(fetchCtx, "fetch mcp tools failed",
-			slog.String("server", name),
-			slog.String("error", err.Error()),
-		)
+	if cfg.Disabled {
+		return buildInfo(name, cfg, false, nil, reasonServerDisabled), nil
 	}
-	return buildInfo(name, cfg, connected, routesToToolResponses(routes)), nil
+
+	routes, connected, reason := s.probeServerTools(ctx, name, cfg)
+	return buildInfo(name, cfg, connected, routesToToolResponses(routes), reason), nil
 }
 
 // Create 新增 MCP Server 配置并在启用状态下立即建立连接。
@@ -167,6 +157,24 @@ func (s *McpService) Delete(name string) error {
 	return nil
 }
 
+func (s *McpService) probeServerTools(ctx context.Context, name string, cfg pkgmcp.ServerConfig) ([]pkgmcp.ToolRoute, bool, string) {
+	fetchCtx, cancel := context.WithTimeout(ctx, fetchTimeout(cfg))
+	defer cancel()
+
+	routes, connected, err := s.mgr.FetchServerTools(fetchCtx, name)
+	if err != nil {
+		slog.WarnContext(fetchCtx, "fetch mcp tools failed",
+			slog.String("server", name),
+			slog.String("error", err.Error()),
+		)
+		return routes, connected, err.Error()
+	}
+	if len(routes) == 0 {
+		return routes, connected, reasonNoToolsExposed
+	}
+	return routes, connected, ""
+}
+
 func fetchTimeout(cfg pkgmcp.ServerConfig) time.Duration {
 	if cfg.ToolTimeoutSec > 0 {
 		return time.Duration(cfg.ToolTimeoutSec) * time.Second
@@ -190,7 +198,7 @@ func routesToToolResponses(routes []pkgmcp.ToolRoute) []response.McpToolResponse
 	return tools
 }
 
-func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, toolCount int) response.McpResponse {
+func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, toolCount int, errMsg string) response.McpResponse {
 	status := response.StatusEnabled
 	if cfg.Disabled {
 		status = response.StatusDisabled
@@ -201,15 +209,16 @@ func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, toolCoun
 		Status:    status,
 		Connected: connected,
 		ToolCount: toolCount,
+		Error:     errMsg,
 	}
 }
 
-func buildInfo(name string, cfg pkgmcp.ServerConfig, connected bool, tools []response.McpToolResponse) *response.McpInfoResponse {
+func buildInfo(name string, cfg pkgmcp.ServerConfig, connected bool, tools []response.McpToolResponse, errMsg string) *response.McpInfoResponse {
 	if tools == nil {
 		tools = []response.McpToolResponse{}
 	}
 	return &response.McpInfoResponse{
-		McpResponse:    buildSummary(name, cfg, connected, len(tools)),
+		McpResponse:    buildSummary(name, cfg, connected, len(tools), errMsg),
 		Command:        cfg.Command,
 		Args:           cfg.Args,
 		Env:            cfg.Env,

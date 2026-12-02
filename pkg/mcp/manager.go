@@ -84,7 +84,7 @@ var (
 	globalOnce sync.Once
 )
 
-// Global 获取全局唯一的 MCP Manager 单例（默认读取 ~/.agents/mcp.json）
+// Global 获取全局唯一的 MCP Manager 单例（默认读取当前工作目录下的 mcp.json）
 func Global() *Manager {
 	globalOnce.Do(func() {
 		path, err := DefaultConfigPath()
@@ -110,7 +110,7 @@ func NewManager(configPath string, logger *slog.Logger) *Manager {
 	}
 }
 
-// LoadAndConnect 从 ~/.agents/mcp.json 加载配置并并发连接所有启用的 MCP Server
+// LoadAndConnect 从 mcp.json 加载配置并并发连接所有启用的 MCP Server
 func (m *Manager) LoadAndConnect(ctx context.Context) error {
 	if m.closed.Load() {
 		return errManagerClosed
@@ -316,6 +316,9 @@ func (m *Manager) FetchServerTools(ctx context.Context, name string) ([]ToolRout
 	}
 	if cfg.Disabled {
 		return nil, false, nil
+	}
+	if err := ValidateServerName(name); err != nil {
+		return nil, false, err
 	}
 
 	// 若尚未连接则立即尝试连接（connectServer 内部会拉取并缓存工具列表）
