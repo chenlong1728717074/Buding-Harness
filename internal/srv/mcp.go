@@ -27,7 +27,7 @@ func NewMcpService(mgr *pkgmcp.Manager) *McpService {
 	return &McpService{mgr: mgr}
 }
 
-// List 支持按名称模糊过滤与分页查询 MCP Server，实时拉取工具并仅返回工具数量 > 0 的服务。
+// List 支持按名称模糊过滤与分页查询 MCP Server，实时检测工具数量并仅返回工具数 > 0 的服务（不返回 tools 明细）。
 func (s *McpService) List(ctx context.Context, req *request.McpListRequest) response.PageResponse[response.McpResponse] {
 	if err := s.mgr.ReloadConfigs(); err != nil {
 		slog.Warn("reload mcp config failed", slog.String("path", s.mgr.ConfigPath()), slog.String("error", err.Error()))
@@ -76,7 +76,7 @@ func (s *McpService) List(ctx context.Context, req *request.McpListRequest) resp
 			if len(routes) == 0 {
 				return
 			}
-			item := buildSummary(serverName, cfg, connected, routesToToolResponses(routes))
+			item := buildSummary(serverName, cfg, connected, len(routes))
 			fetched[idx] = &item
 		}(i, name, cfgs[name])
 	}
@@ -190,10 +190,7 @@ func routesToToolResponses(routes []pkgmcp.ToolRoute) []response.McpToolResponse
 	return tools
 }
 
-func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, tools []response.McpToolResponse) response.McpResponse {
-	if tools == nil {
-		tools = []response.McpToolResponse{}
-	}
+func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, toolCount int) response.McpResponse {
 	status := response.StatusEnabled
 	if cfg.Disabled {
 		status = response.StatusDisabled
@@ -203,20 +200,23 @@ func buildSummary(name string, cfg pkgmcp.ServerConfig, connected bool, tools []
 		Type:      inferTransportType(cfg),
 		Status:    status,
 		Connected: connected,
-		ToolCount: len(tools),
-		Tools:     tools,
+		ToolCount: toolCount,
 	}
 }
 
 func buildInfo(name string, cfg pkgmcp.ServerConfig, connected bool, tools []response.McpToolResponse) *response.McpInfoResponse {
+	if tools == nil {
+		tools = []response.McpToolResponse{}
+	}
 	return &response.McpInfoResponse{
-		McpResponse:    buildSummary(name, cfg, connected, tools),
+		McpResponse:    buildSummary(name, cfg, connected, len(tools)),
 		Command:        cfg.Command,
 		Args:           cfg.Args,
 		Env:            cfg.Env,
 		URL:            cfg.URL,
 		Headers:        cfg.Headers,
 		ToolTimeoutSec: cfg.ToolTimeoutSec,
+		Tools:          tools,
 	}
 }
 

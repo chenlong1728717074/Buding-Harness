@@ -31,7 +31,7 @@ func (a *McpApi) Register(g *gin.RouterGroup) {
 	g.DELETE("/:name", HandleNoResp(a.Delete))
 }
 
-// List 分页及按名称模糊查询 MCP Server，并实时查出工具列表（仅返回工具数 > 0 的服务）。
+// List 分页及按名称模糊查询 MCP Server，仅返回工具数 > 0 的服务及工具数量（不含 tools 明细）。
 func (a *McpApi) List(ctx context.Context, req *request.McpListRequest) (response.PageResponse[response.McpResponse], error) {
 	return a.srv.List(ctx, req), nil
 }
