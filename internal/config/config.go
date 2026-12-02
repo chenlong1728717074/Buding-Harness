@@ -39,6 +39,7 @@ type Config struct {
 	Server   ServerConfig   `toml:"server"`
 	Log      LogConfig      `toml:"log"`
 	Database DatabaseConfig `toml:"database"`
+	Auth     AuthConfig     `toml:"auth"`
 }
 
 // ServerConfig 仅保留核心生产级 HTTP 服务配置。
@@ -58,6 +59,11 @@ type LogConfig struct {
 // DatabaseConfig 定义本地 SQLite 数据库配置。
 type DatabaseConfig struct {
 	Path string `toml:"path"`
+}
+
+// AuthConfig 定义外部访问密钥加解密配置。
+type AuthConfig struct {
+	Secret string `toml:"secret"`
 }
 
 // ToLoggerConfig 转换为 pkg/logger.Config。
@@ -135,5 +141,8 @@ func applyEnvOverrides(cfg *Config) {
 	}
 	if v := strings.TrimSpace(os.Getenv("DB_PATH")); v != "" {
 		cfg.Database.Path = v
+	}
+	if v := strings.TrimSpace(os.Getenv("AUTH_SECRET")); v != "" {
+		cfg.Auth.Secret = v
 	}
 }

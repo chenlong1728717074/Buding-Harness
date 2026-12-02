@@ -11,6 +11,7 @@ import (
 	"flag"
 	"log/slog"
 	"os"
+	"strings"
 )
 
 func main() {
@@ -26,6 +27,10 @@ func main() {
 
 	// 初始化日志
 	log, _ := logger.Init(cfg.Log.ToLoggerConfig())
+
+	if strings.TrimSpace(cfg.Auth.Secret) == "" {
+		log.Warn("auth.secret is empty; external api key generation is disabled until configured")
+	}
 
 	if cfg.Database.Path == "" {
 		cfg.Database.Path = config.Default().Database.Path
@@ -50,7 +55,10 @@ func main() {
 	)
 
 	srv := web.NewServer(cfg.Server, log).
-		RegisterRoutes(router.Register).
+		RegisterRoutes(router.Register(router.Deps{
+			Store:      st,
+			AuthSecret: cfg.Auth.Secret,
+		})).
 		OnShutdown(func(_ context.Context) error {
 			if err := st.Close(); err != nil {
 				return err
