@@ -61,7 +61,7 @@ func Open(path string, log *slog.Logger) (*Store, error) {
 	sqlDB.SetMaxIdleConns(1)
 	sqlDB.SetConnMaxLifetime(0)
 
-	if err := db.AutoMigrate(&model.Session{}, &model.Message{}); err != nil {
+	if err := db.AutoMigrate(&model.Agent{}, &model.Session{}, &model.Message{}); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("auto migrate tables: %w", err)
 	}

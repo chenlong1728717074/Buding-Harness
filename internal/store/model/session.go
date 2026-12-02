@@ -2,9 +2,12 @@ package model
 
 import "time"
 
-// Session 保存会话元信息、当前状态、最新 seq 游标与最新压缩锚点。
+// Session 保存会话元信息、所属智能体、父子派发关系、当前状态、最新 seq 游标与最新压缩锚点。
 type Session struct {
 	ID                  string    `gorm:"primaryKey;size:64"`
+	AgentID             string    `gorm:"size:64;not null;default:'main';index"` // 执行该会话的智能体 ID
+	ParentSessionID     string    `gorm:"size:64;not null;default:'';index"`     // 父会话 ID（主会话为空，子代理填父会话 ID）
+	Depth               int       `gorm:"not null;default:0"`                    // 派发深度（主会话 0，子代理 1）
 	Title               string    `gorm:"size:255;not null;default:''"`
 	Model               string    `gorm:"size:128;not null;default:''"`
 	WorkDir             string    `gorm:"size:512;not null;default:''"`
