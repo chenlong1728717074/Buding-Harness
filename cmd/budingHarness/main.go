@@ -6,6 +6,7 @@ import (
 	"Buding-Harness/internal/web"
 	"Buding-Harness/internal/web/router"
 	"Buding-Harness/pkg/logger"
+	pkgmcp "Buding-Harness/pkg/mcp"
 	"context"
 	"flag"
 	"log/slog"
@@ -13,7 +14,7 @@ import (
 )
 
 func main() {
-	//加载配置 默认在config下
+	// 加载配置 默认在 configs 下
 	configPath := flag.String("config", "configs/config.toml", "path to TOML config file")
 	flag.Parse()
 
@@ -23,7 +24,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	//初始化日志
+	// 初始化日志
 	log, _ := logger.Init(cfg.Log.ToLoggerConfig())
 
 	if cfg.Database.Path == "" {
@@ -35,6 +36,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	// 启动时加载并连接已启用的 MCP Server（部分连接失败仅记录告警，不阻断服务启动）
+	mcpMgr := pkgmcp.Global()
+	if err := mcpMgr.LoadAndConnect(context.Background()); err != nil {
+		log.Warn("load mcp servers finished with errors", slog.String("error", err.Error()))
+	}
+
 	srv := web.NewServer(cfg.Server, log).
 		RegisterRoutes(router.Register).
 		OnShutdown(func(_ context.Context) error {
@@ -42,6 +49,13 @@ func main() {
 				return err
 			}
 			log.Info("sqlite store closed")
+			return nil
+		}).
+		OnShutdown(func(_ context.Context) error {
+			if err := mcpMgr.Close(); err != nil {
+				return err
+			}
+			log.Info("mcp manager closed")
 			return nil
 		})
 

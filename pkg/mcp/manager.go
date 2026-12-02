@@ -253,6 +253,27 @@ func (m *Manager) RemoveServer(name string) error {
 	return m.persist(snap, seq)
 }
 
+// GetConfig 返回指定 MCP Server 配置的深拷贝
+func (m *Manager) GetConfig(name string) (ServerConfig, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	cfg, ok := m.configs[name]
+	if !ok {
+		return ServerConfig{}, false
+	}
+	return cfg.Clone(), true
+}
+
+// IsConnected 判断指定 MCP Server 当前是否已建立活跃连接
+func (m *Manager) IsConnected(name string) bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	conn, ok := m.servers[name]
+	return ok && conn != nil && conn.Session != nil
+}
+
 // ListConfigs 返回当前所有已配置的 MCP Server 的深拷贝
 func (m *Manager) ListConfigs() map[string]ServerConfig {
 	m.mu.RLock()

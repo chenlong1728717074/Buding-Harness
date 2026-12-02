@@ -189,10 +189,16 @@ func WriteError(c *gin.Context, err error) {
 	})
 }
 
-// StatusRequest  状态
-type StatusRequest struct {
-	Key    string `json:"key"`
-	Status Status `json:"status"`
-}
-
+// Status 通用启停状态枚举。
 type Status int
+
+const (
+	StatusDisabled Status = 0
+	StatusEnabled  Status = 1
+)
+
+// StatusRequest 通用状态修改请求。
+type StatusRequest struct {
+	Key    string `json:"key" binding:"required"`
+	Status Status `json:"status" binding:"oneof=0 1"`
+}
