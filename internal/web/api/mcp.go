@@ -23,7 +23,7 @@ func NewMcpApi(group *gin.RouterGroup, mcpSrv *srv.McpService) *McpApi {
 
 // Register 挂载 MCP 管理路由。
 func (a *McpApi) Register(g *gin.RouterGroup) {
-	g.GET("", HandleNoReq(a.List))
+	g.GET("", Handle(a.List))
 	g.GET("/:name", Handle(a.Get))
 	g.POST("", Handle(a.Create))
 	g.PUT("/status", Handle(a.UpdateStatus))
@@ -31,9 +31,9 @@ func (a *McpApi) Register(g *gin.RouterGroup) {
 	g.DELETE("/:name", HandleMsg(a.Delete))
 }
 
-// List 查询全部 MCP Server 及其暴露的所有工具能力。
-func (a *McpApi) List(_ context.Context) ([]response.McpResponse, error) {
-	return a.srv.List(), nil
+// List 分页及按名称模糊查询 MCP Server 及其暴露的所有工具能力。
+func (a *McpApi) List(_ context.Context, req *request.McpListRequest) (response.PageResponse[response.McpResponse], error) {
+	return a.srv.List(req), nil
 }
 
 // Get 查询单个 MCP Server 详情及其全部工具能力。

@@ -22,21 +22,35 @@ func NewMcpService(mgr *pkgmcp.Manager) *McpService {
 	return &McpService{mgr: mgr}
 }
 
-// List 查询所有已配置的 MCP Server 及其连接状态和暴露的全部工具能力。
-func (s *McpService) List() []response.McpResponse {
+// List 支持按名称模糊过滤与分页查询 MCP Server 及其连接状态和暴露的全部工具能力。
+func (s *McpService) List(req *request.McpListRequest) response.PageResponse[response.McpResponse] {
+	var (
+		keyword  string
+		page     int
+		pageSize int
+	)
+	if req != nil {
+		keyword = strings.ToLower(strings.TrimSpace(req.Name))
+		page = req.Page
+		pageSize = req.PageSize
+	}
+
 	cfgs := s.mgr.ListConfigs()
 	names := make([]string, 0, len(cfgs))
 	for name := range cfgs {
+		if keyword != "" && !strings.Contains(strings.ToLower(name), keyword) {
+			continue
+		}
 		names = append(names, name)
 	}
 	slices.Sort(names)
 
 	toolsByServer := s.groupToolsByServer()
-	out := make([]response.McpResponse, 0, len(names))
+	all := make([]response.McpResponse, 0, len(names))
 	for _, name := range names {
-		out = append(out, s.buildSummary(name, cfgs[name], toolsByServer[name]))
+		all = append(all, s.buildSummary(name, cfgs[name], toolsByServer[name]))
 	}
-	return out
+	return response.BuildPageResponse(all, page, pageSize)
 }
 
 // Get 查询单个 MCP Server 的完整配置与全部工具能力。
