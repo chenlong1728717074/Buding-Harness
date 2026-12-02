@@ -1,7 +1,7 @@
 package middleware
 
 import (
-	"Buding-Harness/internal/web/model"
+	"Buding-Harness/internal/web/model/response"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -32,7 +32,7 @@ func RequestID() gin.HandlerFunc {
 			reqID = newRequestID()
 		}
 
-		c.Set(model.RequestIDKey, reqID)
+		c.Set(response.RequestIDKey, reqID)
 		c.Writer.Header().Set(HeaderRequestID, reqID)
 
 		ctx := context.WithValue(c.Request.Context(), requestIDCtxKey{}, reqID)

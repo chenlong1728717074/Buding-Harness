@@ -1,7 +1,7 @@
 package middleware
 
 import (
-	"Buding-Harness/internal/web/model"
+	"Buding-Harness/internal/web/model/response"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -59,7 +59,7 @@ func SlogLogger(logger *slog.Logger, cfgs ...LoggerConfig) gin.HandlerFunc {
 
 		attrs := []slog.Attr{
 			slog.String("component", "gin"),
-			slog.String("request_id", c.GetString(model.RequestIDKey)),
+			slog.String("request_id", c.GetString(response.RequestIDKey)),
 			slog.String("method", c.Request.Method),
 			slog.String("path", rawPath),
 			slog.String("route", route),
@@ -101,7 +101,7 @@ func SlogRecovery(logger *slog.Logger) gin.HandlerFunc {
 
 			logger.ErrorContext(c.Request.Context(), "http panic recovered",
 				slog.String("component", "gin"),
-				slog.String("request_id", c.GetString(model.RequestIDKey)),
+				slog.String("request_id", c.GetString(response.RequestIDKey)),
 				slog.String("method", c.Request.Method),
 				slog.String("path", c.Request.URL.Path),
 				slog.Any("panic", rec),
@@ -113,7 +113,7 @@ func SlogRecovery(logger *slog.Logger) gin.HandlerFunc {
 				return
 			}
 
-			model.WriteError(c, model.Internal("internal server error", fmt.Errorf("panic: %v", rec)))
+			response.WriteError(c, response.Internal("internal server error", fmt.Errorf("panic: %v", rec)))
 			c.Abort()
 		}()
 

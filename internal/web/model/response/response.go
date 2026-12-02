@@ -1,4 +1,4 @@
-package model
+package response
 
 import (
 	"errors"
@@ -188,3 +188,11 @@ func WriteError(c *gin.Context, err error) {
 		RequestID: reqID,
 	})
 }
+
+// StatusRequest  状态
+type StatusRequest struct {
+	Key    string `json:"key"`
+	Status Status `json:"status"`
+}
+
+type Status int

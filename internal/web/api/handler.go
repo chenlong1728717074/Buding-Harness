@@ -1,7 +1,7 @@
 package api
 
 import (
-	"Buding-Harness/internal/web/model"
+	"Buding-Harness/internal/web/model/response"
 	"context"
 	"encoding/json"
 	"errors"
@@ -192,13 +192,13 @@ func wrapHandler[Req any, Resp any](
 	return func(c *gin.Context) {
 		req, err := Bind[Req](c)
 		if err != nil {
-			model.WriteError(c, model.BadRequest(err.Error()))
+			response.WriteError(c, response.BadRequest(err.Error()))
 			return
 		}
 
 		resp, err := fn(c, req)
 		if err != nil {
-			model.WriteError(c, err)
+			response.WriteError(c, err)
 			return
 		}
 
@@ -210,19 +210,19 @@ func wrapHandler[Req any, Resp any](
 func Handle[Req any, Resp any](fn func(ctx context.Context, req *Req) (Resp, error)) gin.HandlerFunc {
 	return wrapHandler(func(c *gin.Context, req *Req) (Resp, error) {
 		return fn(c.Request.Context(), req)
-	}, model.WriteOK[Resp])
+	}, response.WriteOK[Resp])
 }
 
 // HandleMsg 包装只需返回成功文案的操作型接口（如创建、更新、删除）。
 func HandleMsg[Req any](fn func(ctx context.Context, req *Req) (string, error)) gin.HandlerFunc {
 	return wrapHandler(func(c *gin.Context, req *Req) (string, error) {
 		return fn(c.Request.Context(), req)
-	}, model.WriteOKMsg)
+	}, response.WriteOKMsg)
 }
 
 // HandleWithContext 与 Handle 类似，但透出原生 *gin.Context（适合需访问 Cookie、ClientIP 或认证上下文的接口）。
 func HandleWithContext[Req any, Resp any](fn func(c *gin.Context, req *Req) (Resp, error)) gin.HandlerFunc {
-	return wrapHandler(fn, model.WriteOK[Resp])
+	return wrapHandler(fn, response.WriteOK[Resp])
 }
 
 // HandleNoReq 用于无入参接口（如健康检查、全局状态查询等），省去定义空请求结构体。
@@ -230,11 +230,11 @@ func HandleNoReq[Resp any](fn func(ctx context.Context) (Resp, error)) gin.Handl
 	return func(c *gin.Context) {
 		resp, err := fn(c.Request.Context())
 		if err != nil {
-			model.WriteError(c, err)
+			response.WriteError(c, err)
 			return
 		}
 
-		model.WriteOK(c, resp)
+		response.WriteOK(c, resp)
 	}
 }
 
