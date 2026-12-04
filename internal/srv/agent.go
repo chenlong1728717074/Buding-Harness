@@ -136,7 +136,6 @@ func (s *AgentService) Create(ctx context.Context, req *request.AgentRequest) (*
 		SkillsJSON:    encodeStringSlice(req.Skills),
 		McpsJSON:      encodeStringSlice(req.Mcps),
 		ToolsJSON:     encodeStringSlice(req.Tools),
-		SubAgentsJSON: encodeStringSlice(req.SubAgents),
 		MaxSteps:      maxSteps,
 		MaxDepth:      maxDepth,
 		Enabled:       enabled,
@@ -180,9 +179,6 @@ func (s *AgentService) Update(ctx context.Context, req *request.AgentRequest) (*
 	}
 	if req.Tools != nil {
 		rec.ToolsJSON = encodeStringSlice(req.Tools)
-	}
-	if req.SubAgents != nil {
-		rec.SubAgentsJSON = encodeStringSlice(req.SubAgents)
 	}
 	if req.MaxSteps > 0 {
 		rec.MaxSteps = req.MaxSteps
@@ -294,7 +290,6 @@ func toAgentResponse(rec model.Agent, modelName string) response.AgentResponse {
 		Skills:       decodeStringSlice(rec.SkillsJSON),
 		Mcps:         decodeStringSlice(rec.McpsJSON),
 		Tools:        decodeStringSlice(rec.ToolsJSON),
-		SubAgents:    decodeStringSlice(rec.SubAgentsJSON),
 		MaxSteps:     rec.MaxSteps,
 		MaxDepth:     rec.MaxDepth,
 		Status:       status,

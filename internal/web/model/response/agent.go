@@ -13,7 +13,6 @@ type AgentResponse struct {
 	Skills       []string  `json:"skills"`
 	Mcps         []string  `json:"mcps"`
 	Tools        []string  `json:"tools"`
-	SubAgents    []string  `json:"sub_agents"`
 	MaxSteps     int       `json:"max_steps"`
 	MaxDepth     int       `json:"max_depth"`
 	Status       Status    `json:"status"` // 1=启用 0=禁用

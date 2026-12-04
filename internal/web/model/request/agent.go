@@ -24,7 +24,6 @@ type AgentRequest struct {
 	Skills       []string `json:"skills"`
 	Mcps         []string `json:"mcps"`
 	Tools        []string `json:"tools"`
-	SubAgents    []string `json:"sub_agents"`
 	MaxSteps     int      `json:"max_steps" binding:"omitempty,min=1,max=200"`
 	MaxDepth     *int     `json:"max_depth" binding:"omitempty,min=0,max=5"`
 	Enabled      *bool    `json:"enabled"`

@@ -108,7 +108,6 @@ func seedDefaultAgent(db *gorm.DB) error {
 		SkillsJSON:    "[]",
 		McpsJSON:      "[]",
 		ToolsJSON:     "[]",
-		SubAgentsJSON: `["*"]`,
 		MaxSteps:      20,
 		MaxDepth:      1,
 		Enabled:       true,
