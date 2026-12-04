@@ -27,7 +27,7 @@ func Register(deps Deps) func(*gin.Engine) {
 			verifier middleware.KeyVerifier
 		)
 		if deps.Store != nil {
-			keySrv = srv.NewAPIKeyService(deps.Store.DB(), deps.AuthSecret)
+			keySrv = srv.NewAPIKeyService(deps.Store.APIKeys(), deps.AuthSecret)
 			verifier = keySrv
 		}
 
@@ -37,11 +37,10 @@ func Register(deps Deps) func(*gin.Engine) {
 		api.NewMcpApi(v1.Group("/mcp"), srv.NewMcpService(pkgmcp.Global()))
 		api.NewSkillsApi(v1.Group("/skills"), srv.NewSkillsService(pkgskills.NewSkillLoader()))
 		if deps.Store != nil {
-			db := deps.Store.DB()
 			api.NewAPIKeyApi(v1.Group("/keys", middleware.LocalOnly()), keySrv)
-			api.NewModelProviderApi(v1.Group("/providers"), srv.NewModelProviderService(db))
-			api.NewLLMModelApi(v1.Group("/models"), srv.NewLLMModelService(db))
-			api.NewAgentApi(v1.Group("/agents"), srv.NewAgentService(db))
+			api.NewModelProviderApi(v1.Group("/providers"), srv.NewModelProviderService(deps.Store.Providers(), deps.Store.Models()))
+			api.NewLLMModelApi(v1.Group("/models"), srv.NewLLMModelService(deps.Store.Models(), deps.Store.Providers()))
+			api.NewAgentApi(v1.Group("/agents"), srv.NewAgentService(deps.Store.Agents(), deps.Store.Models()))
 		}
 	}
 }

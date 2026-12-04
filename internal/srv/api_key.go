@@ -1,6 +1,7 @@
 package srv
 
 import (
+	"Buding-Harness/internal/store"
 	"Buding-Harness/internal/store/model"
 	"Buding-Harness/internal/web/model/request"
 	"Buding-Harness/internal/web/model/response"
@@ -10,20 +11,18 @@ import (
 	"log/slog"
 	"strings"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 const lastUsedUpdateInterval = time.Minute
 
 // APIKeyService 封装外部访问 Key 的创建、删除、分页列表查询与鉴权校验。
 type APIKeyService struct {
-	db    *gorm.DB
+	keys  *store.APIKeyStore
 	codec *pkgauth.KeyCodec
 }
 
 // NewAPIKeyService 创建 APIKey 服务实例；若 secret 为空则跳过编解码器初始化，待创建/解析时提示配置。
-func NewAPIKeyService(db *gorm.DB, secret string) *APIKeyService {
+func NewAPIKeyService(keys *store.APIKeyStore, secret string) *APIKeyService {
 	var codec *pkgauth.KeyCodec
 	if strings.TrimSpace(secret) != "" {
 		c, err := pkgauth.NewKeyCodec(secret)
@@ -34,7 +33,7 @@ func NewAPIKeyService(db *gorm.DB, secret string) *APIKeyService {
 		}
 	}
 	return &APIKeyService{
-		db:    db,
+		keys:  keys,
 		codec: codec,
 	}
 }
@@ -50,21 +49,11 @@ func (s *APIKeyService) List(ctx context.Context, req *request.APIKeyListRequest
 		if req.PageSize > 0 {
 			pageSize = req.PageSize
 		}
-		keyword = strings.ToLower(strings.TrimSpace(req.Name))
+		keyword = req.Name
 	}
 
-	query := s.db.WithContext(ctx).Model(&model.APIKey{})
-	if keyword != "" {
-		query = query.Where("LOWER(name) LIKE ?", "%"+keyword+"%")
-	}
-
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return response.PageResponse[response.APIKeyResponse]{}, response.Internal("count api keys failed", err)
-	}
-
-	var rows []model.APIKey
-	if err := query.Order("created_at DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&rows).Error; err != nil {
+	rows, total, err := s.keys.List(ctx, keyword, page, pageSize)
+	if err != nil {
 		return response.PageResponse[response.APIKeyResponse]{}, response.Internal("list api keys failed", err)
 	}
 
@@ -102,7 +91,7 @@ func (s *APIKeyService) Create(ctx context.Context, req *request.APIKeyCreateReq
 		EndAt:     claims.EndAt,
 		Enabled:   true,
 	}
-	if err := s.db.WithContext(ctx).Create(&rec).Error; err != nil {
+	if err := s.keys.Create(ctx, &rec); err != nil {
 		return nil, response.Internal("create api key failed", err)
 	}
 
@@ -115,11 +104,11 @@ func (s *APIKeyService) Create(ctx context.Context, req *request.APIKeyCreateReq
 // Delete 按 ID 吊销并删除指定的外部访问 Key。
 func (s *APIKeyService) Delete(ctx context.Context, id string) error {
 	id = strings.TrimSpace(id)
-	res := s.db.WithContext(ctx).Delete(&model.APIKey{}, "id = ?", id)
-	if res.Error != nil {
-		return response.Internal("delete api key failed", res.Error)
+	rows, err := s.keys.Delete(ctx, id)
+	if err != nil {
+		return response.Internal("delete api key failed", err)
 	}
-	if res.RowsAffected == 0 {
+	if rows == 0 {
 		return response.NotFound("api key not found: " + id)
 	}
 	return nil
@@ -158,9 +147,9 @@ func (s *APIKeyService) Verify(ctx context.Context, rawKey, clientIP string) (*p
 		}
 	}
 
-	var rec model.APIKey
-	if err := s.db.WithContext(ctx).First(&rec, "id = ?", claims.ID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	rec, err := s.keys.GetByID(ctx, claims.ID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			return nil, response.Unauthorized("访问密钥不存在或已被吊销")
 		}
 		return nil, response.Internal("verify api key failed", err)
@@ -172,10 +161,7 @@ func (s *APIKeyService) Verify(ctx context.Context, rawKey, clientIP string) (*p
 	// 节流更新最近使用时间与 IP，避免高频请求频繁写入 SQLite。
 	clientIP = strings.TrimSpace(clientIP)
 	if rec.LastUsedAt == nil || now.Sub(*rec.LastUsedAt) >= lastUsedUpdateInterval || (clientIP != "" && rec.LastUsedIP != clientIP) {
-		if err := s.db.WithContext(ctx).Model(&model.APIKey{}).Where("id = ?", rec.ID).Updates(map[string]any{
-			"last_used_at": now,
-			"last_used_ip": clientIP,
-		}).Error; err != nil {
+		if err := s.keys.UpdateLastUsed(ctx, rec.ID, now, clientIP); err != nil {
 			slog.WarnContext(ctx, "update api key last used info failed",
 				slog.String("id", rec.ID),
 				slog.String("error", err.Error()),
