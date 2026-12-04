@@ -36,8 +36,12 @@ func Register(deps Deps) func(*gin.Engine) {
 
 		api.NewMcpApi(v1.Group("/mcp"), srv.NewMcpService(pkgmcp.Global()))
 		api.NewSkillsApi(v1.Group("/skills"), srv.NewSkillsService(pkgskills.NewSkillLoader()))
-		if keySrv != nil {
+		if deps.Store != nil {
+			db := deps.Store.DB()
 			api.NewAPIKeyApi(v1.Group("/keys", middleware.LocalOnly()), keySrv)
+			api.NewModelProviderApi(v1.Group("/providers"), srv.NewModelProviderService(db))
+			api.NewLLMModelApi(v1.Group("/models"), srv.NewLLMModelService(db))
+			api.NewAgentApi(v1.Group("/agents"), srv.NewAgentService(db))
 		}
 	}
 }

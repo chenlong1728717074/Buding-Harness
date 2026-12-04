@@ -3,6 +3,7 @@ package store
 import (
 	"Buding-Harness/internal/store/model"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,7 +16,10 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 )
 
-const defaultSlowThreshold = 200 * time.Millisecond
+const (
+	defaultSlowThreshold = 200 * time.Millisecond
+	DefaultMainAgentID   = "main"
+)
 
 // Store 封装 GORM + SQLite 实例，统一管理数据库连接与自动建表。
 type Store struct {
@@ -61,9 +65,21 @@ func Open(path string, log *slog.Logger) (*Store, error) {
 	sqlDB.SetMaxIdleConns(1)
 	sqlDB.SetConnMaxLifetime(0)
 
-	if err := db.AutoMigrate(&model.Agent{}, &model.Session{}, &model.Message{}, &model.APIKey{}); err != nil {
+	if err := db.AutoMigrate(
+		&model.ModelProvider{},
+		&model.LLMModel{},
+		&model.Agent{},
+		&model.Session{},
+		&model.Message{},
+		&model.APIKey{},
+	); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("auto migrate tables: %w", err)
+	}
+
+	if err := seedDefaultAgent(db); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("seed default main agent: %w", err)
 	}
 
 	log.Info("sqlite store initialized", slog.String("path", path))
@@ -71,6 +87,32 @@ func Open(path string, log *slog.Logger) (*Store, error) {
 		db:     db,
 		logger: log,
 	}, nil
+}
+
+// seedDefaultAgent 确保内置的 main 主智能体存在，开箱即可发起对话与任务派发。
+func seedDefaultAgent(db *gorm.DB) error {
+	var existing model.Agent
+	err := db.First(&existing, "id = ?", DefaultMainAgentID).Error
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+
+	return db.Create(&model.Agent{
+		ID:            DefaultMainAgentID,
+		Name:          "主管家",
+		Description:   "默认主智能体，负责日常对话、直接处理通用任务，并按需派发给专业子智能体协作完成。",
+		SystemPrompt:  "你是 Buding-Harness 的个人主智能体，负责准确高效地完成用户任务，并在需要专业分工时调用子智能体协作。",
+		SkillsJSON:    "[]",
+		McpsJSON:      "[]",
+		ToolsJSON:     "[]",
+		SubAgentsJSON: `["*"]`,
+		MaxSteps:      20,
+		MaxDepth:      1,
+		Enabled:       true,
+	}).Error
 }
 
 // DB 返回底层 *gorm.DB 实例。
